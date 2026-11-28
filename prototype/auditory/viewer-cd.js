@@ -451,7 +451,7 @@
     const X=v=>60+670*(v-xmin)/Math.max(xmax-xmin,1e-8);
     const Y=v=>420-360*(v-ymin)/Math.max(ymax-ymin,1e-8);
     const chart=svg("svg",{viewBox:"0 0 790 445",role:"img",
-      "aria-label":"PCA overview fitted on 104 development Auditory observations, three training cluster centers and the current session"});
+      "aria-label":"PCA overview fitted on 104 development Auditory observations, three training cluster centres and the current session"});
     chart.append(svg("line",{x1:60,y1:420,x2:730,y2:420,stroke:"#9baabb"}),
       svg("line",{x1:60,y1:60,x2:60,y2:420,stroke:"#9baabb"}));
     map.points.forEach((p,i)=>{
