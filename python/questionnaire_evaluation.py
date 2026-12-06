@@ -127,7 +127,7 @@ def rating_plot(ratings, k, n, folder):
     ax.set_xlim(-n, n)
     ticks = sorted({-n, -(n//2), 0, n//2, n})
     ax.set_xticks(ticks, [str(abs(t)) for t in ticks])
-    ax.set_xlabel('Respondents (count; midpoint category centred)')
+    ax.set_xlabel('Respondents (count)')
     ax.spines[['top', 'right', 'left']].set_visible(False)
     ax.tick_params(axis='y', length=0)
     ax.text(1.04, 1.06, 'Mean /5', transform=ax.transAxes, fontsize=12, color=INK)
