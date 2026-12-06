@@ -27,8 +27,7 @@ SCALES = (
 )
 PREFIXES = ('Before today, how familiar', 'How easy was it', 'Did this interface provide', 'How helpful was the explanation')
 INK, TEAL, PAPER = '#153638', '#00796F', '#F5F3EE'
-RATING_COLOURS = ('#A64C40', '#E3AA99', '#C9CECA', '#83BDB2', '#00796F')
-AMOUNT_COLOURS = ('#346A9C', '#A4C7E4', '#C9CECA', '#F0BD87', '#AE591D')
+RATING_COLOURS = ('#346A9C', '#A4C7E4', '#C9CECA', '#F0BD87', '#AE591D')
 
 
 def score(value, labels):
@@ -107,7 +106,7 @@ def count_plot(labels, counts, n, title, subtitle, folder, name):
 
 def rating_plot(ratings, k, n, folder):
     labels = SCALES[k+1]
-    colours = AMOUNT_COLOURS if k == 1 else RATING_COLOURS
+    colours = RATING_COLOURS
     fig, ax = plt.subplots(figsize=(12, 5.4), facecolor=PAPER)
     fig.subplots_adjust(left=.29, right=.87, top=.72, bottom=.28)
     ax.set_facecolor(PAPER)
@@ -133,8 +132,7 @@ def rating_plot(ratings, k, n, folder):
     ax.tick_params(axis='y', length=0)
     ax.text(1.04, 1.06, 'Mean /5', transform=ax.transAxes, fontsize=12, color=INK)
     fig.text(.05, .91, CRITERIA[k], fontsize=25, weight='bold', color=INK)
-    subtitle = 'Desired response: about right (3)' if k == 1 else 'Higher ratings indicate a more favourable response'
-    fig.text(.05, .83, f'n = {n} per interface | {subtitle}', fontsize=13, color=INK)
+    fig.text(.05, .83, f'n = {n} per interface', fontsize=13, color=INK)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in colours]
     fig.legend(handles, [f'{j+1}: {s}' for j, s in enumerate(labels)], loc='lower center', ncol=3, frameon=False, fontsize=11, bbox_to_anchor=(.5, .035))
     save(fig, folder, f'0{k+2}_{("understanding", "information", "helpfulness")[k]}')
@@ -151,7 +149,7 @@ def run(path, order, folder):
     for k in range(3):
         rating_plot(ratings, k, n, folder)
     count_plot(PREFERENCES, [preference[p] for p in PREFERENCES], n, 'Most helpful interface',
-               f'n = {n} | More than one selection permitted', folder, '05_preference')
+               f'n = {n}', folder, '05_preference')
     with (folder/'rating_summary.csv').open('w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
         writer.writerow(['criterion', 'interface', 'n', 'mean', 'median', 'sample_sd', 'rating_1', 'rating_2', 'rating_3', 'rating_4', 'rating_5'])
