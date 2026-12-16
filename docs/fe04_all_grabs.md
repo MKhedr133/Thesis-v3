@@ -66,3 +66,15 @@ Evidence: [Botzer and Karniel (2009), pp. 4–6](https://doi.org/10.3389/neuro.2
 Use development-only paired signed and absolute measurement changes, event counts, measurement availability and independent behavioural checks to evaluate settings. Where possible, inspect disagreements against time-aligned video or manual annotations, acknowledging the limits of video without gaze information. Stability does not establish event-detection accuracy. Do not select settings by association with assigned difficulty or prediction accuracy, and do not read reserved trackers for threshold selection. No threshold is approved by this note.
 
 Plot display: the shaded reference column is labelled inside each panel. Rows with all displayed changes of magnitude at most 1e-9 show a zero tick without a scientific-notation offset. Other rows retain the shared data-driven vertical limits and all observations. The numerical values and summaries are not rounded or changed.
+
+## Measurement distributions and development export (FE-06)
+
+Use the final extractor with `--all-grabs --settings <approved-settings.json>` after the development-only comparison and approval of the settings. The JSON must contain the same nine fields as a scenario in the sensitivity manifest. Omitting `--settings` retains the historical settings; it does not select new thresholds. The extraction manifest records the configuration used.
+
+Run the plotter on the matching full-cohort CSV and manifest:
+
+```powershell
+python python/11_plot_descriptive_features.py <trial_features.csv> <new-figure-directory> --holdout-split <original-MOD09-split.csv> --split-manifest <saved-sensitivity-manifest.json>
+```
+
+This exports ten individual three-condition boxplot PDFs, a ten-page combined PDF, three grouped PDFs, captions and descriptive statistics. The plots contain all 32 participants. With both split arguments, `trial_features_train.csv` contains 312 sessions from the original 26 development participants. The split hash, participant identities, trial keys and extraction provenance are checked before export. Missing measurements are retained. The training export is not a replacement for frozen model inputs without an approved modelling analysis. The six reserved participants must not influence extraction-setting or model selection. Keep the data and generated files local.
