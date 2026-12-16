@@ -32,3 +32,13 @@ If the workbook is named `mental_demand.xlsx` and sits beside the product catalo
 The figure directory contains three individual vector PDFs, a combined PDF, captions, grouped summaries and a plot manifest. Group summaries report available and missing trial counts separately. If an entire condition and difficulty group has no usable values, the plot marks `n = 0` and shows no median. Keep participant inputs and outputs local.
 
 For a worked timeline, add `--worked-example PARTICIPANT SESSION TRACKER GRAB_NUMBER` to the extraction command and run `python python/plot_fe02_worked_example.py <worked_trace.json> <output.pdf>`. Use the 1-based row number in the valid-grab audit table for that trial, and choose a grab with a usable search and reach path.
+
+## Extraction-setting comparisons (FE-05)
+
+The development-only runner is now `python/10_compare_extraction_settings.py`. It uses the FE-04 all-grab search and reach scope and writes the existing 28-configuration CSV outputs plus participant-level paired boxplots. The historical FE-03 branch and outputs are unchanged. Replot a saved sweep without reading tracker data:
+
+```powershell
+python python/10_compare_extraction_settings.py --figures-from <sweep-directory> --holdout-split <original-MOD09-split.csv> --output-dir <new-figure-directory>
+````
+
+The replot checks split identity against the saved manifest, complete scenario cells, and the saved trial hash where available. Historical FE-02 figures are labelled separately. New threshold selection requires the FE-04 sweep, evidence of detector behaviour and an approved decision; no setting is automatically selected. No reserved tracker data or generated research outputs belong in the repository.
