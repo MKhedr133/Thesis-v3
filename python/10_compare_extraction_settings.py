@@ -318,9 +318,16 @@ def checked_saved_sweep(directory, split_path):
 
 def assert_same_trials(left, right, columns):
     """Compare measurements and event counts without relying on row order."""
+    left = left.set_index(TRIAL_KEY).sort_index()
+    right = right.set_index(TRIAL_KEY).sort_index()
+    # CSV reloads can change nullable Int64 keys to ordinary int64.
+    # Compare complete trial identities exactly before comparing the values.
+    if (not left.index.is_unique or not right.index.is_unique
+            or left.index.tolist() != right.index.tolist()):
+        raise AssertionError("Trial identities differ or are duplicated.")
     pd.testing.assert_frame_equal(
-        left.set_index(TRIAL_KEY).sort_index()[list(columns)],
-        right.set_index(TRIAL_KEY).sort_index()[list(columns)],
+        left[list(columns)].reset_index(drop=True),
+        right[list(columns)].reset_index(drop=True),
         check_dtype=False, check_exact=False, rtol=0, atol=1e-9,
     )
 

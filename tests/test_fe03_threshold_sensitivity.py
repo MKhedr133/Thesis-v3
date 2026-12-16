@@ -65,6 +65,31 @@ class SensitivityTests(unittest.TestCase):
         self.assertEqual(signed.to_dict(), {"A": 0., "B": 1.})
         self.assertEqual(absolute.to_dict(), {"A": 4., "B": 1.})
 
+    def test_trial_comparison_accepts_csv_integer_dtype_but_rejects_changes(self):
+        frame = pd.DataFrame({
+            "participant_id": ["P01", "P02"], "session_id": ["S001", "S001"],
+            "source_tracker_csv_filename": ["T001.csv", "T001.csv"],
+            "condition_name": ["Visual", "Visual"],
+            "difficulty_level": pd.Series([0, 1], dtype="Int64"),
+            "trial_order": [1, 1], "measurement": [1.25, np.nan],
+        })
+        saved = frame.astype({"difficulty_level": "int64"}).iloc[::-1]
+        sensitivity.assert_same_trials(frame, saved, ["measurement"])
+        changed_key = saved.copy()
+        changed_key.loc[0, "difficulty_level"] = 2
+        with self.assertRaisesRegex(AssertionError, "Trial identities"):
+            sensitivity.assert_same_trials(frame, changed_key, ["measurement"])
+        changed_value = saved.copy()
+        changed_value.loc[0, "measurement"] += 0.1
+        with self.assertRaises(AssertionError):
+            sensitivity.assert_same_trials(frame, changed_value, ["measurement"])
+        with self.assertRaises(AssertionError):
+            sensitivity.assert_same_trials(frame, pd.concat([saved, saved.iloc[:1]]), ["measurement"])
+        changed_missing = saved.copy()
+        changed_missing.loc[1, "measurement"] = 0.0
+        with self.assertRaises(AssertionError):
+            sensitivity.assert_same_trials(frame, changed_missing, ["measurement"])
+
     def test_split_is_applied_before_tracker_reads_and_outputs_render(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
