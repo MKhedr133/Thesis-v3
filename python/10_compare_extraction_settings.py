@@ -302,7 +302,9 @@ def checked_saved_sweep(directory, split_path):
     split = read_split(split_path)
     source = directory / "trial_sensitivity.csv"
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    if manifest.get("trial_sensitivity_sha256", digest) != digest:
+    recorded_hash = manifest.get("trial_sensitivity_sha256")
+    if (recorded_hash != digest
+            and not (recorded_hash is None and manifest.get("search_and_reach_grab_scope") != "all_valid_product_grabs")):
         raise ValueError("Trial sensitivity CSV hash does not match the saved sweep.")
     if (manifest.get("search_and_reach_grab_scope") != "all_valid_product_grabs"
             and "FE-02" not in manifest.get("note", "")):
@@ -410,7 +412,15 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
         check = {"reference_reproduced": True, "pace_and_list_reproduced": True,
                  "all_candidate_trackers_loaded": bool(candidate.tracker_loaded.eq(True).all()),
                  "new_unavailable_measurements": int(final.lost_n.sum())}
-        check["passed"] = check["all_candidate_trackers_loaded"] and check["new_unavailable_measurements"] == 0
+        counts = candidate.loc[:, list(EVENT_COLUMNS)].to_numpy(dtype=float)
+        check["event_counts_consistent"] = bool(
+            np.isfinite(counts).all() and (counts >= 0).all()
+            and candidate.valid_searches.le(candidate.qualifying_grabs).all()
+            and candidate.valid_reaches.le(candidate.valid_searches).all()
+            and candidate.valid_path_ratios.le(candidate.valid_reaches).all()
+        )
+        check["passed"] = (check["all_candidate_trackers_loaded"] and check["event_counts_consistent"]
+                           and check["new_unavailable_measurements"] == 0)
     output_dir.mkdir(parents=True, exist_ok=False)
     trial_rows.to_csv(output_dir / "trial_sensitivity.csv", index=False)
     # Independent annotations, when supplied, are original audit evidence rather than a derived summary.

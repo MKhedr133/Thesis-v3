@@ -155,6 +155,30 @@ class SensitivityTests(unittest.TestCase):
             self.assertEqual(json.loads((final / "selected_settings.json").read_text()),
                              final_manifest["scenarios"][sensitivity.FINAL_SCENARIO])
             self.assertEqual({f.name for f in final.glob("*.csv")}, {"trial_sensitivity.csv"})
+            selected_rows = pd.read_csv(final / "trial_sensitivity.csv", float_precision="round_trip")
+            selected_rows = selected_rows.loc[selected_rows.scenario.eq(sensitivity.FINAL_SCENARIO),
+                                               [*sensitivity.TRIAL_KEY, *sensitivity.FEATURES]]
+            synthetic_reserved = selected_rows.loc[selected_rows.participant_id.isin(
+                [f"P{i:02d}" for i in range(1, 7)])].copy()
+            synthetic_reserved["participant_id"] = synthetic_reserved.participant_id.map(
+                {f"P{i:02d}": f"P{i+26:02d}" for i in range(1, 7)})
+            full = pd.concat([selected_rows, synthetic_reserved], ignore_index=True)
+            plotter = importlib.import_module("11_plot_descriptive_features")
+            extraction_manifest = {"extraction_settings": final_manifest["scenarios"][sensitivity.FINAL_SCENARIO],
+                                   "input_sha256": final_manifest["input_sha256"],
+                                   "code_sha256": final_manifest["code_sha256"]}
+            train, _ = plotter.training_trials(full, holdout, final / "sensitivity_manifest.json",
+                                               extraction_manifest)
+            self.assertEqual(len(train), 312)
+            self.assertEqual(set(train.participant_id), {f"P{i:02d}" for i in range(1, 27)})
+            with self.assertRaisesRegex(ValueError, "selected configuration"):
+                plotter.training_trials(full, holdout, final / "sensitivity_manifest.json",
+                                       {**extraction_manifest, "extraction_settings": {}})
+            changed = full.copy()
+            changed.loc[0, sensitivity.FEATURES[1]] += 1
+            with self.assertRaises(AssertionError):
+                plotter.training_trials(changed, holdout, final / "sensitivity_manifest.json",
+                                       extraction_manifest)
 
             bad = pd.read_csv(holdout)
             bad.loc[0, "split"] = "test"

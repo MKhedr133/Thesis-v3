@@ -1,6 +1,6 @@
 # FE-04 descriptive search and reach figures
 
-The `--all-grabs` option in `python/09_extract_final_features.py` includes every valid product grab in the descriptive search and reach analysis. This includes repeats and products not on the shopping list. The search target is the product actually grabbed. The search window begins at the previous valid grab's start or at the end of a later completed list visit. For the first grab, the start of usable trial activity replaces the previous grab. Grabs with the same start time use the preceding distinct grab start. A usable reach requires logged focus on the grabbed product within that window and detectable hand movement. The original motion and path thresholds still apply. Missing focus leaves both measures missing.
+The `--all-grabs` option in `python/09_extract_final_features.py` includes every valid product grab in the descriptive search and reach analysis. This includes repeats and products not on the shopping list. The search target is the product actually grabbed. The search window begins at the previous valid grab's start or at the end of a later completed list visit. For the first grab, the start of usable trial activity replaces the previous grab. Grabs with the same start time use the preceding distinct grab start. A usable reach requires logged focus on the grabbed product within that window and detectable hand movement. The original motion and path thresholds remain the defaults; the explicit configuration can change them. Missing focus leaves both measures missing.
 
 The original extractor remains the default when the option is omitted. The FE-03 threshold sweep used first grabs of listed products and is unchanged. Its results describe that earlier definition, not sensitivity under the new one. FE-04 is for descriptive reporting and does not change frozen model inputs, the participant split or model evaluation.
 
@@ -29,13 +29,13 @@ if ($LASTEXITCODE -ne 0) { throw "The figure export did not finish." }
 
 If the workbook is named `mental_demand.xlsx` and sits beside the product catalogue, the `--mental-demand` line can be omitted. Both output directories must be new. Keep `feature_extraction_manifest.json` beside `trial_features.csv` to let the plotter verify the extraction scope and CSV hash.
 
-The figure directory contains three individual vector PDFs, a combined PDF, captions, grouped summaries and a plot manifest. Group summaries report available and missing trial counts separately. If an entire condition and difficulty group has no usable values, the plot marks `n = 0` and shows no median. Keep participant inputs and outputs local.
+The figure directory contains ten individual vector PDFs, a combined PDF, captions with descriptive summary tables and a plot manifest. The tables report available and missing session counts separately. If an entire condition and difficulty group has no usable values, the plot marks `n = 0` and shows no median. Keep participant inputs and outputs local.
 
 For a worked timeline, add `--worked-example PARTICIPANT SESSION TRACKER GRAB_NUMBER` to the extraction command and run `python python/plot_fe02_worked_example.py <worked_trace.json> <output.pdf>`. Use the 1-based row number in the valid-grab audit table for that trial, and choose a grab with a usable search and reach path.
 
 ## Extraction-setting comparisons (FE-05)
 
-The development-only runner is now `python/10_compare_extraction_settings.py`. It uses the FE-04 all-grab search and reach scope and writes the existing 28-configuration CSV outputs plus participant-level paired boxplots. The historical FE-03 branch and outputs are unchanged. Replot a saved sweep without reading tracker data:
+The development-only runner is now `python/10_compare_extraction_settings.py`. It uses the FE-04 all-grab search and reach scope and writes one session-level CSV for the 28 configurations, participant-level paired boxplots, caption tables and manifests. The historical FE-03 branch and outputs are unchanged. Replot a saved sweep without reading tracker data:
 
 ```powershell
 python python/10_compare_extraction_settings.py --figures-from <sweep-directory> --holdout-split <original-MOD09-split.csv> --output-dir <new-figure-directory>
@@ -77,4 +77,13 @@ Run the plotter on the matching full-cohort CSV and manifest:
 python python/11_plot_descriptive_features.py <trial_features.csv> <new-figure-directory> --holdout-split <original-MOD09-split.csv> --split-manifest <saved-sensitivity-manifest.json>
 ```
 
-This exports ten individual three-condition boxplot PDFs, a ten-page combined PDF, three grouped PDFs, captions and descriptive statistics. The plots contain all 32 participants. With both split arguments, `trial_features_train.csv` contains 312 sessions from the original 26 development participants. The split hash, participant identities, trial keys and extraction provenance are checked before export. Missing measurements are retained. The training export is not a replacement for frozen model inputs without an approved modelling analysis. The six reserved participants must not influence extraction-setting or model selection. Keep the data and generated files local.
+This exports ten individual three-condition boxplot PDFs, a ten-page combined PDF and captions with descriptive statistics. The plots contain all 32 participants. With both split arguments, `trial_features_train.csv` contains 312 sessions from the original 26 development participants. The split hash, participant identities, trial keys and extraction provenance are checked before export. Missing measurements are retained. The training export is not a replacement for frozen model inputs without an approved modelling analysis. The six reserved participants must not influence extraction-setting or model selection. Keep the data and generated files local.
+
+
+## Finalisation after the approved FE-04 comparison
+
+Use `--finalize-from <saved-fe04-sweep-directory>` with the original performance table, tracker root, product catalogue and MOD-09 split. The runner checks the saved scenario grid, input hashes, extraction code and complete development cells. It recomputes the reference and the approved combined configuration (list and product focus durations both 0.06 s) for the 312 development sessions. It reuses the other 28 saved scenarios and writes the combined candidate as scenario 29. Reference measurements and event counts must agree with the saved run; grab pace and list measures must agree with the list-only candidate. The technical gate requires all development trackers to load, consistent event counts and no additional unavailable session measurements. Failure stops finalisation for review rather than choosing a different threshold.
+
+The finalised sensitivity directory contains `trial_sensitivity.csv` (9,048 rows), its manifest, nine threshold PDFs, a combined PDF, caption tables and, when the check passes, `selected_settings.json`. The latter records the approved nine settings for `09_extract_final_features.py --all-grabs --settings`. No new threshold is selected from reserved outcomes. Passing the gate supports technical consistency, not independent event-detection accuracy.
+
+After extracting the 384 sessions, pass the finalised sensitivity manifest and the unchanged split to the descriptive plotter. It checks the extraction settings, input and extractor hashes, then compares the development behavioural measurements against the combined sensitivity scenario before exporting the 312-session training CSV. Retain the full-cohort trial CSV and event-level audits locally for reproduction and later worked examples. The new outputs do not replace the frozen model inputs.

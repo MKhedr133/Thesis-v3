@@ -66,7 +66,9 @@ def load_trials(path):
     digest = sha256(raw).hexdigest()
     if manifest.get("trial_features_sha256") != digest:
         raise ValueError("Trial CSV SHA-256 does not match its extraction manifest.")
-    data = pd.read_csv(BytesIO(raw))
+    data = pd.read_csv(BytesIO(raw), float_precision="round_trip")
+    if not {f[0] for f in FEATURES} <= set(data):
+        raise ValueError("The trial CSV must contain all ten measurements.")
     if manifest.get("trial_count") != len(data):
         raise ValueError("Trial count does not match the extraction manifest.")
     keys = ["participant_id", "condition_name", "difficulty_level"]
@@ -96,13 +98,20 @@ def training_trials(data, split_path, split_manifest_path, extraction_manifest=N
     train = data.loc[data.participant_id.isin(development)].copy()
     if len(train) != 312 or set(train.participant_id) != development:
         raise ValueError("Expected 312 development sessions from the frozen 26 participants.")
-    if saved.get("threshold_selected") is True:
+    if "selected_scenario" in saved or saved.get("threshold_selected") is True:
         sensitivity = importlib.import_module("10_compare_extraction_settings")
         final = saved.get("selected_scenario")
-        if (saved.get("final_configuration_check", {}).get("passed") is not True
+        if (saved.get("threshold_selected") is not True
+                or saved.get("final_configuration_check", {}).get("passed") is not True
                 or extraction_manifest is None
                 or extraction_manifest.get("extraction_settings") != saved["scenarios"].get(final)):
             raise ValueError("Full-cohort extraction must use the checked selected configuration.")
+        for key in ("performance", "correct_lists"):
+            if extraction_manifest.get("input_sha256", {}).get(key) != saved["input_sha256"][key]:
+                raise ValueError(f"Full-cohort extraction input differs from checked development run: {key}")
+        for key in ("02_extract_selected_features.py", "09_extract_final_features.py"):
+            if extraction_manifest.get("code_sha256", {}).get(key) != saved["code_sha256"][key]:
+                raise ValueError(f"Full-cohort extraction code differs from checked development run: {key}")
         sweep, _ = sensitivity.checked_saved_sweep(split_manifest_path.parent, split_path)
         sensitivity.assert_same_trials(train, sweep.loc[sweep.scenario.eq(final)], sensitivity.FEATURES)
     return train, split_digest
@@ -201,9 +210,6 @@ def main(argv=None):
     data, digest, manifest = load_trials(args.source)
     training = (training_trials(data, args.holdout_split, args.split_manifest, manifest)
                 if args.holdout_split else None)
-    args.output_dir.mkdir(parents=True, exist_ok=False)
-    if training is not None:
-        training[0].to_csv(args.output_dir / "trial_features_train.csv", index=False, na_rep="")
     stats = []
     for k, *_ in FEATURES:
         for condition in CONDITIONS:
@@ -212,6 +218,9 @@ def main(argv=None):
                 q1, med, q3 = quantiles(v)
                 stats.append((k, condition, level, len(v), 32-len(v), med, q1, q3))
 
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    if training is not None:
+        training[0].to_csv(args.output_dir / "trial_features_train.csv", index=False, na_rep="")
     style = {"font.family": "DejaVu Sans", "font.size": 8, "axes.linewidth": .65, "pdf.fonttype": 42,
              "text.color": "#202630", "xtick.color": "#202630", "ytick.color": "#202630"}
     with plt.rc_context(style), PdfPages(args.output_dir / "descriptive_features_all.pdf",
@@ -246,7 +255,12 @@ def main(argv=None):
         "plot_code_sha256": sha256(Path(__file__).read_bytes()).hexdigest(),
     }
     if training is not None:
-        provenance.update(split_sha256=training[1], training_trial_count=len(training[0]),
+        selection = json.loads(args.split_manifest.read_text(encoding="utf-8-sig"))
+        provenance.update(split_sha256=training[1],
+                          selected_scenario=selection.get("selected_scenario"),
+                          development_configuration_checked=selection.get("threshold_selected") is True,
+                          sensitivity_csv_sha256=selection.get("trial_sensitivity_sha256"),
+                          training_trial_count=len(training[0]),
                           training_participant_count=int(training[0].participant_id.nunique()),
                           training_csv_sha256=sha256(
                               (args.output_dir / "trial_features_train.csv").read_bytes()).hexdigest())
