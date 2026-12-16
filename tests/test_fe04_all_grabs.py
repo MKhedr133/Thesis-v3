@@ -201,11 +201,10 @@ class AllGrabTests(unittest.TestCase):
             split.write_bytes(split.read_bytes() + b"\n")
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 plotter.training_trials(frame, split, split_manifest)
-            stats = pd.read_csv(figures / "descriptive_plot_statistics.csv")
-            empty = stats.loc[stats.feature.eq(focus) & stats.condition.eq("Visual")
-                              & stats.difficulty_level.eq(0)].iloc[0]
-            self.assertEqual((empty["n"], empty["missing"]), (0, 32))
-            self.assertTrue(pd.isna(empty["median"]))
+            self.assertEqual({f.name for f in figures.glob("*.csv")}, {"trial_features_train.csv"})
+            self.assertEqual(len(list(figures.glob("*.pdf"))), 11)
+            self.assertIn("| Visual | 0 | 0 | 32 | NA | NA | NA |",
+                          (figures / "figure_captions.md").read_text(encoding="utf-8"))
             self.assertTrue((figures / "descriptive_features_all.pdf").read_bytes().startswith(b"%PDF-"))
             self.assertIn("n = 0", (figures / "figure_captions.md").read_text(encoding="utf-8"))
             self.assertIn("fe04_all_grabs_v1",
@@ -215,6 +214,8 @@ class AllGrabTests(unittest.TestCase):
             try:
                 self.assertGreaterEqual(fig.axes[0].get_ylim()[1], 7.5)
                 self.assertEqual(fig.axes[0].get_ylim(), fig.axes[2].get_ylim())
+                self.assertIn("Assigned difficulty level", [x.get_text() for x in fig.texts])
+                self.assertIn("Median duration", fig.axes[0].get_ylabel())
                 self.assertIn("n = 0", [x.get_text() for x in fig.axes[0].texts])
             finally:
                 plotter.plt.close(fig)

@@ -6,6 +6,7 @@ import json
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from textwrap import fill
 from zipfile import ZipFile
 
 import matplotlib
@@ -46,13 +47,6 @@ FILENAMES = (
     "10_reach_path_ratio.pdf",
 )
 
-GROUPS = (
-    ("descriptive_overview.pdf", FEATURES[:3]),
-    ("descriptive_list_and_search.pdf", FEATURES[3:7]),
-    ("descriptive_head_and_reach.pdf", FEATURES[7:]),
-)
-
-
 def load_trials(path):
     manifest_name = "feature_extraction_manifest.json"
     try:
@@ -89,7 +83,7 @@ def load_trials(path):
     return data, digest, manifest
 
 
-def training_trials(data, split_path, split_manifest_path):
+def training_trials(data, split_path, split_manifest_path, extraction_manifest=None):
     """Use the original split hash and exact participant identities, not a new split."""
     saved = json.loads(split_manifest_path.read_text(encoding="utf-8-sig"))
     split_digest = sha256(split_path.read_bytes()).hexdigest()
@@ -102,6 +96,15 @@ def training_trials(data, split_path, split_manifest_path):
     train = data.loc[data.participant_id.isin(development)].copy()
     if len(train) != 312 or set(train.participant_id) != development:
         raise ValueError("Expected 312 development sessions from the frozen 26 participants.")
+    if saved.get("threshold_selected") is True:
+        sensitivity = importlib.import_module("10_compare_extraction_settings")
+        final = saved.get("selected_scenario")
+        if (saved.get("final_configuration_check", {}).get("passed") is not True
+                or extraction_manifest is None
+                or extraction_manifest.get("extraction_settings") != saved["scenarios"].get(final)):
+            raise ValueError("Full-cohort extraction must use the checked selected configuration.")
+        sweep, _ = sensitivity.checked_saved_sweep(split_manifest_path.parent, split_path)
+        sensitivity.assert_same_trials(train, sweep.loc[sweep.scenario.eq(final)], sensitivity.FEATURES)
     return train, split_digest
 
 
@@ -132,11 +135,9 @@ def quantiles(values):
 
 
 def draw(data, features, row_offset):
-    row_height = 2.0
-    height = row_height * len(features) + .6
-    fig, axs = plt.subplots(len(features), 3, figsize=(6.88, height), squeeze=False)
-    fig.subplots_adjust(left=.113, right=.988, top=1-.60/height,
-                        bottom=.52/height, wspace=.26, hspace=.62)
+    height = 2.70 * len(features) + .35
+    fig, axs = plt.subplots(len(features), 3, figsize=(7.1, height), squeeze=False,
+                            sharex="col", sharey="row", layout="constrained")
     for row, (feature, label, unit, limits, ticks) in enumerate(features):
         groups = {(condition, level): feature_values(data, feature, condition, level)
                   for condition in CONDITIONS for level in LEVELS}
@@ -145,15 +146,13 @@ def draw(data, features, row_offset):
             pad = .04 * max(float(np.ptp(observed)), limits[1] - limits[0])
             lo, hi = float(observed.min()), float(observed.max())
             limits = (min(lo - pad, limits[0]), max(hi + pad, limits[1]))
-        letter = chr(65 + row_offset + row)
-        header = f"{label} ({unit})" if len(features) == 1 else f"{letter}   {label} ({unit})"
-        axs[row, 0].text(0, 1.09, header, transform=axs[row, 0].transAxes,
-                         ha="left", va="bottom", fontsize=9.5, fontweight="medium", clip_on=False)
+        ylabel = label if unit == "count" else f"{label} ({unit})"
+        axs[row, 0].set_ylabel(fill(ylabel, width=26, break_long_words=False, break_on_hyphens=False),
+                              fontsize=9)
         for j, (condition, colour, marker) in enumerate(zip(CONDITIONS, COLOURS, MARKERS)):
             ax = axs[row, j]
             if row == 0:
-                ax.text(.5, 1.31, condition, transform=ax.transAxes, fontsize=9.5, fontweight="bold",
-                        color=colour, ha="center", va="bottom", clip_on=False)
+                ax.set_title(condition, fontsize=9, weight="bold", color=colour)
             ax.set(xlim=(-.42, 3.42), ylim=limits, xticks=LEVELS)
             ax.yaxis.set_major_locator(FixedLocator(ticks) if ticks is not None
                                        else MaxNLocator(4, integer=unit == "count"))
@@ -173,33 +172,21 @@ def draw(data, features, row_offset):
                     ax.text(level, .97, f"n = {len(values)}", transform=ax.get_xaxis_transform(),
                             fontsize=7.0, va="top", ha="center", color="#202630", zorder=7,
                             bbox={"facecolor": "white", "edgecolor": "none", "pad": .35})
-    fig.supxlabel("Difficulty level", fontsize=10, y=.02)
+    fig.supxlabel("Assigned difficulty level", fontsize=10)
     return fig
 
 
 def captions():
-    shared = ("Each dot represents one trial. Boxes span the 25th to 75th percentiles and "
-              "their central lines show medians. Whiskers extend to observations within 1.5 times "
-              "the interquartile range. All observations, including those beyond the whiskers, are shown. "
-              "All groups contain 32 trials unless a smaller sample is marked. "
-              "A group labelled n = 0 has no usable values. Each feature uses the same vertical scale across "
-              "the Visual, Auditory and Cognitive conditions.")
-    scope = ("Every valid grab is eligible, including repeat grabs and grabs of products not on the "
-             "shopping list. Search and reach measures require logged focus on the product actually "
-             "grabbed. Reaching also requires detectable hand movement, and the path ratio requires a "
-             "usable hand path.")
-    return "\n\n".join((
-        "# Descriptive feature figures",
-        "The figures describe 384 trials from 32 participants at difficulty levels 0–3. "
-        "They show measurement distributions without testing prediction accuracy. "
-        "These full-cohort plots are descriptive; they are not inputs to threshold or model selection.",
-        "**A–C. Trial performance, mental demand and pace.** Percentage of correct products collected, "
-        "mental demand rating and median duration between product grabs. " + shared,
-        "**D–G. Shopping list use and product search.** Number and total duration of shopping list "
-        "rechecks, locating duration and duration of focus on non-task objects during search. " + shared + " " + scope,
-        "**H–J. Head rotation and reaching.** Median total head rotation during search, median duration "
-        "to reach a product and median ratio of reach path length to straight-line distance. " + shared + " " + scope,
-    )) + "\n"
+    return ("# Measurement distributions\n\n"
+            "The figures describe all 384 sessions from 32 participants at assigned difficulty levels 0–3. "
+            "They are descriptive, not evidence of prediction accuracy, and are not used to select "
+            "thresholds or models. Each dot represents one usable session. Boxes show the middle 50%, "
+            "central lines show medians, and whiskers extend to observations within 1.5 IQR. "
+            "All observations are shown. Each group has up to 32 observations; n = 0 indicates no usable values. "
+            "Missing measurements are not replaced with zeros. Each measurement uses the same vertical "
+            "scale across conditions. Every valid product grab is eligible, including repeated and off-list "
+            "grabs. Search and reach require recorded focus on the grabbed product. Reaching also requires "
+            "detectable movement and the path ratio requires a usable hand path.\n\n")
 
 
 def main(argv=None):
@@ -212,7 +199,8 @@ def main(argv=None):
     if (args.holdout_split is None) != (args.split_manifest is None):
         p.error("--holdout-split and --split-manifest must be supplied together.")
     data, digest, manifest = load_trials(args.source)
-    training = training_trials(data, args.holdout_split, args.split_manifest) if args.holdout_split else None
+    training = (training_trials(data, args.holdout_split, args.split_manifest, manifest)
+                if args.holdout_split else None)
     args.output_dir.mkdir(parents=True, exist_ok=False)
     if training is not None:
         training[0].to_csv(args.output_dir / "trial_features_train.csv", index=False, na_rep="")
@@ -223,9 +211,6 @@ def main(argv=None):
                 v = feature_values(data, k, condition, level)
                 q1, med, q3 = quantiles(v)
                 stats.append((k, condition, level, len(v), 32-len(v), med, q1, q3))
-    pd.DataFrame(stats, columns=[
-        "feature", "condition", "difficulty_level", "n", "missing", "median", "q25", "q75"
-    ]).to_csv(args.output_dir / "descriptive_plot_statistics.csv", index=False)
 
     style = {"font.family": "DejaVu Sans", "font.size": 8, "axes.linewidth": .65, "pdf.fonttype": 42,
              "text.color": "#202630", "xtick.color": "#202630", "ytick.color": "#202630"}
@@ -236,16 +221,17 @@ def main(argv=None):
             all_pdf.savefig(fig)
             fig.savefig(args.output_dir / name)
             plt.close(fig)
-        pos = 0
-        for name, features in GROUPS:
-            fig = draw(data, features, pos)
-            fig.savefig(args.output_dir / name)
-            plt.close(fig)
-            pos += len(features)
-    (args.output_dir / "figure_captions.md").write_text(
-        captions() + "\n" + "\n".join(f"- {name}: {feature[1]} ({feature[2]})"
-                                     for name, feature in zip(FILENAMES, FEATURES)) + "\n",
-        encoding="utf-8")
+    notes = [captions()]
+    for name, (feature, label, unit, *_rest) in zip(FILENAMES, FEATURES):
+        notes.extend([f"## {label} ({unit})", "", f"`{name}`", "",
+                      "| Condition | Assigned level | n | Missing | Median | Q1 | Q3 |",
+                      "|---|---:|---:|---:|---:|---:|---:|"])
+        for k, condition, level, n, missing, med, q1, q3 in stats:
+            if k == feature:
+                values = " | ".join(f"{v:.4g}" if pd.notna(v) else "NA" for v in (med, q1, q3))
+                notes.append(f"| {condition} | {level} | {n} | {missing} | {values} |")
+        notes.append("")
+    (args.output_dir / "figure_captions.md").write_text("\n".join(notes)+"\n", encoding="utf-8")
     provenance = {
         "source_schema": manifest["schema_version"],
         "search_and_reach_grab_scope": manifest["search_and_reach_grab_scope"],

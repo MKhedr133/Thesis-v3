@@ -94,9 +94,10 @@ class SensitivityTests(unittest.TestCase):
             original = sensitivity.measure_trial
             cached = {}
             def measure(meta, *args):
-                if meta["condition_name"] not in cached:
-                    cached[meta["condition_name"]] = list(original(meta, *args))
-                for name, family, value, features, qc, errors in cached[meta["condition_name"]]:
+                key = (meta["condition_name"], tuple(c[0] for c in args[-1]))
+                if key not in cached:
+                    cached[key] = list(original(meta, *args))
+                for name, family, value, features, qc, errors in cached[key]:
                     yield name, family, value, features, qc.copy(), errors
 
             with patch.object(sensitivity.fe01, "load_tracker_table", side_effect=read) as load, \
@@ -111,8 +112,9 @@ class SensitivityTests(unittest.TestCase):
             self.assertEqual(manifest["search_and_reach_grab_scope"], "all_valid_product_grabs")
             self.assertEqual(manifest["detector_validation"], "not performed")
             self.assertEqual(len(pd.read_csv(output/"trial_sensitivity.csv")), 312*28)
-            for name in ("feature_sensitivity.pdf", "event_qc_sensitivity.pdf"):
-                self.assertTrue((output/name).read_bytes().startswith(b"%PDF"))
+            self.assertEqual({f.name for f in output.glob("*.csv")}, {"trial_sensitivity.csv"})
+            self.assertFalse((output / "feature_sensitivity.pdf").exists())
+            self.assertFalse((output / "event_qc_sensitivity.pdf").exists())
             expected = {
                 "01_grab_minimum_duration.pdf", "02_grab_merge_gap.pdf",
                 "03_list_focus_minimum_duration.pdf", "04_target_focus_minimum_duration.pdf",
@@ -137,6 +139,22 @@ class SensitivityTests(unittest.TestCase):
                 load.assert_not_called()
             self.assertEqual({f.name for f in refreshed.glob("*.pdf")}, expected)
             self.assertEqual((refreshed / "captions.md").read_text(encoding="utf-8"), captions)
+
+            final = tmp / "final"
+            opened.clear()
+            with patch.object(sensitivity.fe01, "load_tracker_table", side_effect=read) as load, \
+                    patch.object(sensitivity, "measure_trial", side_effect=measure), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sensitivity.run(trials, tmp, catalogue, holdout, final, finalize_from=output)
+                self.assertEqual(load.call_count, 312)
+            self.assertEqual(opened, {f"P{i:02d}" for i in range(1, 27)})
+            final_manifest = json.loads((final / "sensitivity_manifest.json").read_text())
+            self.assertTrue(final_manifest["threshold_selected"])
+            self.assertTrue(final_manifest["final_configuration_check"]["passed"])
+            self.assertEqual(len(pd.read_csv(final / "trial_sensitivity.csv")), 312 * 29)
+            self.assertEqual(json.loads((final / "selected_settings.json").read_text()),
+                             final_manifest["scenarios"][sensitivity.FINAL_SCENARIO])
+            self.assertEqual({f.name for f in final.glob("*.csv")}, {"trial_sensitivity.csv"})
 
             bad = pd.read_csv(holdout)
             bad.loc[0, "split"] = "test"

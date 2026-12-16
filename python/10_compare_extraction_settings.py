@@ -9,6 +9,7 @@ import hashlib
 import importlib
 import json
 from pathlib import Path
+from textwrap import fill
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,11 @@ FEATURES = fe02.FEATURE_ORDER[2:]
 Settings = fe01.ExtractionSettings
 
 BASELINE = Settings()
+# Approved after the FE-04 one-setting comparisons; verify jointly before full-cohort use.
+FINAL_SETTINGS = replace(BASELINE, list_focus_s=0.06, target_focus_s=0.06)
+FINAL_SCENARIO = "combined_focus_0.06_s"
+EVENT_COLUMNS = ("valid_grabs", "list_visits", "qualifying_grabs", "valid_searches",
+                 "valid_reaches", "valid_path_ratios")
 OPTIONS = {
     "grab_duration_s": (0.10, 0.30),
     "grab_merge_s": (0.06, 0.20),
@@ -34,17 +40,6 @@ OPTIONS = {
     "reach_sustained_s": (0.06, 0.20),
     "path_displacement_m": (0.01, 0.03),
     "use_previous_grab_release": (True,),
-}
-LABELS = {
-    "grab_duration_s": "Minimum grab duration (s)",
-    "grab_merge_s": "Maximum grab merge gap (s)",
-    "list_focus_s": "Minimum list focus duration (s)",
-    "target_focus_s": "Minimum target focus duration (s)",
-    "reach_floor_m_s": "Absolute reach speed floor (m/s)",
-    "reach_peak_fraction": "Fraction of peak hand speed",
-    "reach_sustained_s": "Minimum sustained movement (s)",
-    "path_displacement_m": "Minimum straight-line displacement (m)",
-    "use_previous_grab_release": "Previous valid grab boundary",
 }
 FEATURE_LABELS = dict(zip(FEATURES, (
     "Median duration between product grabs (s)",
@@ -117,14 +112,14 @@ def median(values):
     return float(np.median(values)) if len(values) else np.nan
 
 
-def measure_trial(meta, tracker, catalogue, labelled_reaches=None):
+def measure_trial(meta, tracker, catalogue, labelled_reaches=None, configurations=None):
     """Read each development tracker once and reuse unchanged signal stages."""
     cache = fe01._TrialSignalCache(tracker)
     focus = fe01._detect_focus_episodes_with_cache(tracker, catalogue, cache=cache)
     grab_cache, visit_cache, target_cache, search_cache, locating_cache, reach_cache, path_cache = (
         {} for _ in range(7)
     )
-    for name, family, value, settings, _ in scenarios():
+    for name, family, value, settings, _ in (scenarios() if configurations is None else configurations):
         g_key = (settings.grab_duration_s, settings.grab_merge_s)
         if g_key not in grab_cache:
             grab_cache[g_key] = fe01._detect_product_grab_events_with_cache(
@@ -294,23 +289,42 @@ def compare(trial_rows: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def summarise_references(reaches: list[dict]) -> pd.DataFrame:
-    frame = pd.DataFrame(reaches)
-    if frame.empty:
-        return frame
-    rows = []
-    for (scenario, condition), g in frame.groupby(["scenario", "condition_name"], sort=False):
-        error = g["reach_onset_error_s"].dropna()
-        rows.append({
-            "scenario": scenario, "condition": condition, "annotated_n": len(g),
-            "matched_n": len(error), "unmatched_or_ambiguous_n": len(g) - len(error),
-            "median_signed_error_s": error.median() if len(error) else np.nan,
-            "median_absolute_error_s": error.abs().median() if len(error) else np.nan,
-        })
-    return pd.DataFrame(rows)
+def checked_saved_sweep(directory, split_path):
+    """Read the saved comparison, verifying source bytes and the original allocation."""
+    manifest = json.loads((directory / "sensitivity_manifest.json").read_text(encoding="utf-8"))
+    if (manifest.get("participant_partition") != "MOD-09 train only"
+            or manifest.get("development_participants") != 26 or manifest.get("trials") != 312
+            or manifest.get("reserved_tracker_reads") != 0):
+        raise ValueError("Expected the saved development-only sweep.")
+    digest = hashlib.sha256(Path(split_path).read_bytes()).hexdigest()
+    if digest != manifest["input_sha256"]["split"]:
+        raise ValueError("Frozen split hash does not match the saved sweep.")
+    split = read_split(split_path)
+    source = directory / "trial_sensitivity.csv"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    if manifest.get("trial_sensitivity_sha256", digest) != digest:
+        raise ValueError("Trial sensitivity CSV hash does not match the saved sweep.")
+    if (manifest.get("search_and_reach_grab_scope") != "all_valid_product_grabs"
+            and "FE-02" not in manifest.get("note", "")):
+        raise ValueError("Unrecognised extraction scope.")
+    manifest["trial_sensitivity_sha256"] = digest
+    rows = pd.read_csv(source, float_precision="round_trip")
+    validate_sweep(rows, manifest["scenarios"],
+                   set(split.loc[split.split.eq("train"), "participant_id"]))
+    return rows, manifest
 
 
-def run(performance, raw_root, correct_lists, split, output_dir, reach_reference=None):
+def assert_same_trials(left, right, columns):
+    """Compare measurements and event counts without relying on row order."""
+    pd.testing.assert_frame_equal(
+        left.set_index(TRIAL_KEY).sort_index()[list(columns)],
+        right.set_index(TRIAL_KEY).sort_index()[list(columns)],
+        check_dtype=False, check_exact=False, rtol=0, atol=1e-9,
+    )
+
+
+def run(performance, raw_root, correct_lists, split, output_dir, reach_reference=None,
+        *, finalize_from=None):
     output_dir = Path(output_dir)
     if output_dir.exists():
         raise FileExistsError("Choose a new sensitivity output directory.")
@@ -318,10 +332,29 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
     reference = read_reference(reach_reference, dev) if reach_reference else {}
     catalogue = fe01.parse_correct_lists(correct_lists)
     configs = list(scenarios())
+    inputs = {"performance": performance, "split": split, "correct_lists": correct_lists}
+    input_hashes = {label: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+                    for label, path in inputs.items()}
+    saved = previous = None
+    if finalize_from is not None:
+        if reach_reference is not None:
+            raise ValueError("Finalise the unannotated FE-04 sweep without a new reference file.")
+        saved, previous = checked_saved_sweep(Path(finalize_from), split)
+        if (previous.get("search_and_reach_grab_scope") != "all_valid_product_grabs"
+                or previous.get("detector_validation") != "not performed"
+                or previous.get("scenarios") != {name: asdict(cfg) for name, _, _, cfg, _ in configs}
+                or previous.get("input_sha256") != input_hashes
+                or not saved.tracker_loaded.eq(True).all()):
+            raise ValueError("Finalisation requires the original complete FE-04 comparison and identical inputs.")
+        # The detector and final extractor must be identical to the saved run.
+        for module in (fe01, fe02):
+            path = Path(module.__file__)
+            if previous["code_sha256"].get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest():
+                raise ValueError(f"Extraction code differs from the saved sweep: {path.name}")
+        configs = [configs[0], (FINAL_SCENARIO, "final_configuration", None,
+                                FINAL_SETTINGS, ("list_focus_s", "target_focus_s"))]
     rows, reference_rows = [], []
-    empty_qc = {k: np.nan for k in
-                ("valid_grabs", "list_visits", "qualifying_grabs",
-                 "valid_searches", "valid_reaches", "valid_path_ratios")}
+    empty_qc = dict.fromkeys(EVENT_COLUMNS, np.nan)
     for i, meta in enumerate(dev.to_dict("records"), 1):
         tracker_path = fe01.build_trial_paths(meta, raw_root).tracker
         identity = {k: meta[k] for k in TRIAL_KEY}
@@ -345,7 +378,7 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
                                       for p, h, _, g, _ in labelled)
         else:
             for name, family, value, features, qc, errors in measure_trial(
-                    meta, tracker.table, catalogue, labelled):
+                    meta, tracker.table, catalogue, labelled, configs):
                 qc["warning_codes"] = ";".join(sorted(
                     set(filter(None, qc["warning_codes"].split(";"))) |
                     {w.split(":", 1)[0] for w in tracker.warnings}
@@ -358,30 +391,41 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
     trial_rows = fe02.display_levels(pd.DataFrame(rows))
     settings = {name: asdict(cfg) for name, _, _, cfg, _ in configs}
     validate_sweep(trial_rows, settings, set(dev.participant_id))
+    check = None
+    if saved is not None:
+        baseline = trial_rows.loc[trial_rows.scenario.eq("baseline")]
+        candidate = trial_rows.loc[trial_rows.scenario.eq(FINAL_SCENARIO)]
+        assert_same_trials(baseline, saved.loc[saved.scenario.eq("baseline")],
+                           [*FEATURES, *EVENT_COLUMNS, "tracker_loaded", "recorded_difficulty_code"])
+        # Both focus rules leave grab pace unchanged, and the target rule cannot change list visits.
+        assert_same_trials(candidate, saved.loc[saved.scenario.eq("list_focus_s=0.06")],
+                           [*FEATURES[:3], "valid_grabs", "list_visits", "qualifying_grabs"])
+        trial_rows = pd.concat([saved, candidate], ignore_index=True)
+        settings = {**previous["scenarios"], FINAL_SCENARIO: asdict(FINAL_SETTINGS)}
+        validate_sweep(trial_rows, settings, set(dev.participant_id))
     combined = compare(trial_rows)
-    reference_summary = summarise_references(reference_rows)
+    if saved is not None:
+        final = combined.loc[combined.scenario.eq(FINAL_SCENARIO)]
+        # A conservative technical gate, not a threshold optimisation or detector-accuracy test.
+        check = {"reference_reproduced": True, "pace_and_list_reproduced": True,
+                 "all_candidate_trackers_loaded": bool(candidate.tracker_loaded.eq(True).all()),
+                 "new_unavailable_measurements": int(final.lost_n.sum())}
+        check["passed"] = check["all_candidate_trackers_loaded"] and check["new_unavailable_measurements"] == 0
     output_dir.mkdir(parents=True, exist_ok=False)
     trial_rows.to_csv(output_dir / "trial_sensitivity.csv", index=False)
-    combined.to_csv(output_dir / "paired_feature_sensitivity.csv", index=False)
-    qc_columns = [*empty_qc, "tracker_loaded"]
-    qc = trial_rows.groupby(["scenario", "condition_name"], sort=False)[qc_columns].sum(min_count=1)
-    qc.columns = [*list(empty_qc), "trackers_loaded"]
-    qc.to_csv(output_dir / "event_qc_summary.csv")
+    # Independent annotations, when supplied, are original audit evidence rather than a derived summary.
     if reference_rows:
         fe02.display_levels(pd.DataFrame(reference_rows)).to_csv(
             output_dir / "reach_reference_matches.csv", index=False
         )
-        reference_summary.to_csv(output_dir / "reach_reference_summary.csv", index=False)
-    render_plots(combined, reference_summary, output_dir)
-    render_qc(qc.reset_index(), configs, output_dir)
-    inputs = {"performance": performance, "split": split, "correct_lists": correct_lists}
     if reach_reference:
         inputs["reach_reference"] = reach_reference
     manifest = {
         "participant_partition": "MOD-09 train only",
         "development_participants": 26, "trials": len(dev),
         "reserved_tracker_reads": 0,
-        "threshold_selected": False, "detector_validation": "manual onset comparison" if reference_rows else "not performed",
+        "threshold_selected": bool(check and check["passed"]),
+        "detector_validation": "manual onset comparison" if reference_rows else "not performed",
         "note": "List and target options filter complete Unity episodes independently. Zero means no minimum focus duration.",
         "search_and_reach_grab_scope": "all_valid_product_grabs",
         "scenarios": settings,
@@ -391,13 +435,23 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
         "code_sha256": {Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
                        for path in (__file__, fe01.__file__, fe02.__file__)},
     }
+    if check is not None:
+        manifest.update(source_sweep={"trial_sensitivity_sha256": previous["trial_sensitivity_sha256"],
+                                      "code_sha256": previous["code_sha256"]},
+                        selected_scenario=FINAL_SCENARIO, final_configuration_check=check)
     (output_dir / "sensitivity_manifest.json").write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
     render_threshold_figures(trial_rows, combined, manifest, output_dir / "threshold_figures")
     print(f"Sensitivity outputs: {output_dir}")
+    if check is not None:
+        print("Combined focus configuration: " + json.dumps(check), flush=True)
+        if not check["passed"]:
+            raise ValueError("Combined settings require review; do not extract the reserved participants.")
+        (output_dir / "selected_settings.json").write_text(
+            json.dumps(asdict(FINAL_SETTINGS), indent=2)+"\n", encoding="utf-8")
 
 
 # Primary measurements for the nine one-setting comparisons.
-# Full direct and indirect effects remain in the existing CSV diagnostics.
+# Full direct and indirect effects can be recomputed from trial_sensitivity.csv.
 THRESHOLD_FIGURES = (
     ("grab_duration_s", "grab_minimum_duration", "Minimum product grab duration", "Duration (s)", (0,)),
     ("grab_merge_s", "grab_merge_gap", "Maximum gap between merged grabs", "Gap (s)", (0,)),
@@ -413,11 +467,9 @@ THRESHOLD_FIGURES = (
 
 def threshold_tick(setting, value):
     if setting == "use_previous_grab_release":
-        return "Release" if value else "Start"
+        return "Grab release" if value else "Grab start"
     if setting == "reach_peak_fraction":
         return f"{100 * value:g}"
-    if setting in ("list_focus_s", "target_focus_s") and value == 0:
-        return "None"
     return f"{value:.2f}"
 
 
@@ -453,24 +505,28 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
         "When every displayed change has magnitude at most 1e-9, the vertical axis shows zero "
         "without a scientific-notation offset. Numerical outputs are unchanged.",
         "The tables give participant counts and paired and usable session counts, out of "
-        "26 participants and 104 sessions per condition. None means no minimum focus duration.",
-        "The tables report participant-level median absolute changes (median across participant medians "
-        "of absolute session differences), complete four-level pairs, and session-level lost/gained "
-        "counts. The existing CSV summaries retain all session-level effects and valid-event counts.",
+        "26 participants and 104 sessions per condition. 0.00 s means no minimum focus duration.",
+        "Signed and absolute changes are medians across participant medians of paired session differences "
+        "and their absolute values, respectively. Lost and gained refer to session-level measurement "
+        "availability. All direct and secondary effects can be recalculated from trial_sensitivity.csv.",
         "",
     ]
     change_labels = (
-        "Change in grab interval (s)", "Change in recheck count",
-        "Change in recheck duration (s)", "Change in locating duration (s)",
-        "Change in non-task focus (s)", "Change in head rotation (°)",
-        "Change in reach duration (s)", "Change in reach path ratio",
+        "Change in median duration between product grabs (s)",
+        "Change in number of shopping list rechecks",
+        "Change in total duration of shopping list rechecks (s)",
+        "Change in median duration to locate a product (s)",
+        "Change in median duration of focus on non-task objects during search (s)",
+        "Change in median total head rotation during search (°)",
+        "Change in median duration to reach a product (s)",
+        "Change in median reach path ratio",
     )
     setting_labels = (
-        "Minimum product grab duration (s)", "Maximum grab merge gap (s)",
+        "Minimum product grab duration (s)", "Maximum gap between merged grabs (s)",
         "Minimum shopping list focus duration (s)", "Minimum product focus duration (s)",
-        "Minimum controller speed (m/s)", "Threshold relative to peak speed (%)",
+        "Minimum controller speed (m/s)", "Reach speed threshold (% of peak speed)",
         "Minimum sustained movement duration (s)", "Minimum straight-line reach distance (m)",
-        "Start of product search",
+        "Previous grab boundary",
     )
     style = {"font.size": 9, "axes.spines.top": False, "axes.spines.right": False,
              "axes.linewidth": .65, "pdf.fonttype": 42}
@@ -483,10 +539,10 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                               {k for k in reference if cfg[k] != reference[k]} == {setting})
             values, names = zip(*variants)
             ref = names.index("baseline")
-            fig, axes = plt.subplots(len(indices), 3, figsize=(7.1, 2.35 * len(indices) + .35),
+            fig, axes = plt.subplots(len(indices), 3, figsize=(7.1, 2.70 * len(indices) + .35),
                                      sharex="col", sharey="row", squeeze=False, layout="constrained")
             notes.extend([f"## {i}. {title}", "", f"`{i:02d}_{stem}.pdf`", "",
-                          "| Measurement | Condition | Setting | Participants | Paired / usable sessions | Complete pairs | Lost / gained | Median absolute change |",
+                          "| Measurement | Condition | Setting | Participants | Paired / usable sessions | Lost / gained | Median change | Median absolute change |",
                           "|---|---|---|---:|---:|---:|---:|---:|"])
             for row, index in enumerate(indices):
                 feature = FEATURES[index]
@@ -500,7 +556,8 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                     if row == 0:
                         ax.set_title(condition, color=colour, fontsize=9, weight="bold")
                     if col == 0:
-                        ax.set_ylabel(change_labels[index])
+                        ax.set_ylabel(fill(change_labels[index], width=26, break_long_words=False,
+                                           break_on_hyphens=False), fontsize=9)
                     ticks = []
                     for x, (value, name) in enumerate(variants):
                         group = groups.get_group((name, condition))
@@ -522,16 +579,14 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                         else:
                             ax.text(x, .92, "No pairs", transform=ax.get_xaxis_transform(),
                                     ha="center", va="top", fontsize=7)
-                        complete = int((group.assign(valid=group[feature].notna() &
-                                                       group[feature + "_baseline"].notna())
-                                        .groupby("participant_id").valid.sum() == 4).sum())
+                        med_signed = f"{signed.median():.4g}" if len(signed) else "NA"
                         med_abs = f"{absolute.median():.4g}" if len(absolute) else "NA"
                         notes.append(f"| {FEATURE_LABELS[feature]} | {condition} | {label} | "
                                      f"{len(signed)} | {int(record.paired_n)} / {int(record.setting_valid)} | "
-                                     f"{complete} | {int(record.lost_n)} / {int(record.gained_n)} | {med_abs} |")
+                                     f"{int(record.lost_n)} / {int(record.gained_n)} | {med_signed} | {med_abs} |")
                     ax.set(xlim=(-.5, len(names)-.5), xticks=range(len(names)), xticklabels=ticks)
                     ax.tick_params(axis="x", labelsize=9, labelbottom=row == len(indices) - 1)
-                    ax.yaxis.set_major_locator(MaxNLocator(4))
+                    ax.yaxis.set_major_locator(MaxNLocator(4, integer=index == 1))
                 # Keep the shared limits and place the label away from the zero line.
                 ax = axes[row, 0]
                 if max_change <= 1e-9:
@@ -549,137 +604,42 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
             pdf.savefig(fig)
             plt.close(fig)
             notes.append("")
-    (output_dir / "captions.md").write_text("\n".join(notes), encoding="utf-8")
+    notes.extend(["## Event-count changes across the three conditions", "",
+                  "Counts refer to individual detected events, not usable session measurements.", "",
+                  "| Configuration | Grabs | List visits | Searches | Reaches | Path ratios |",
+                  "|---|---:|---:|---:|---:|---:|"])
+    event_metrics = [k for k in EVENT_COLUMNS if k != "qualifying_grabs"]
+    event_totals = trial_rows.groupby("scenario", sort=False)[event_metrics].sum(min_count=1)
+    baseline_events = event_totals.loc["baseline"]
+    for name, counts in event_totals.iterrows():
+        values = [f"{v:.0f} ({v-b:+.0f})" if pd.notna(v) and pd.notna(b) else "NA"
+                  for v, b in zip(counts, baseline_events)]
+        notes.append(f"| {name} | " + " | ".join(values) + " |")
+    if manifest.get("final_configuration_check") is not None:
+        check = manifest["final_configuration_check"]
+        notes.extend(["", "## Combined selected settings (0.06 s list and product focus)", "",
+                      f"Technical check: {'passed' if check['passed'] else 'requires review'}. "
+                      "No claim of independently validated detector accuracy.", "",
+                      "| Measurement | Condition | Paired sessions | Lost / gained | Median participant change | Median absolute change |",
+                      "|---|---|---:|---:|---:|---:|"])
+        for condition in CONDITIONS:
+            group = groups.get_group((FINAL_SCENARIO, condition))
+            for feature in FEATURES:
+                signed, absolute = participant_changes(group, feature)
+                record = stats.loc[(FINAL_SCENARIO, condition, feature)]
+                notes.append(f"| {FEATURE_LABELS[feature]} | {condition} | {int(record.paired_n)} | "
+                             f"{int(record.lost_n)} / {int(record.gained_n)} | "
+                             f"{signed.median():.4g} | {absolute.median():.4g} |")
+    (output_dir / "captions.md").write_text("\n".join(notes)+"\n", encoding="utf-8")
     (output_dir / "plot_manifest.json").write_text(json.dumps({
         "extraction_scope": scope,
         "split_sha256": manifest["input_sha256"]["split"],
         "trial_sensitivity_sha256": manifest.get("trial_sensitivity_sha256"),
         "plot_code_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "aggregation": "participant median of available paired session differences",
-        "threshold_selected": False,
+        "threshold_selected": manifest.get("threshold_selected", False),
     }, indent=2) + "\n", encoding="utf-8")
 
-
-def render_plots(summary, reference, output_dir):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_pdf import PdfPages
-
-    def setting_label(value):
-        return ("Release" if value in ("True", True) else f"{float(value):g}")
-
-    markers = ("o", "s", "^")
-    colours = ("#1d668f", "#99471c", "#387255")
-    with PdfPages(output_dir / "feature_sensitivity.pdf") as pdf:
-        for family in OPTIONS:
-            part = summary.loc[summary.family.eq(family)]
-            active = part.loc[(part.n_changed > 0) |
-                              (part.lost_n > 0) | (part.gained_n > 0), "feature"]
-            features = [f for f in FEATURES if f in set(active)]
-            # Always put count beside duration for the list-focus comparison.
-            if family == "list_focus_s":
-                features = [f for f in FEATURES if f in {*features, *FEATURES[1:3]}]
-            if not features:
-                features = [FEATURES[3] if family == "use_previous_grab_release" else FEATURES[-2]
-                            if family.startswith("reach") else FEATURES[-1]
-                            if family == "path_displacement_m" else FEATURES[0]]
-            for i in range(0, len(features), 4):
-                shown = features[i:i+4]
-                fig, axes = plt.subplots(len(shown), 2, figsize=(8.2, 2.15*len(shown)+1.05),
-                                         squeeze=False, layout="constrained")
-                fig.suptitle(f"{LABELS[family]}\nChange from FE-04 baseline · 26 development participants", fontsize=12)
-                for row, feature in enumerate(shown):
-                    f = part.loc[part.feature.eq(feature)]
-                    left, right = axes[row]
-                    for j, condition in enumerate(CONDITIONS):
-                        g = f.loc[f.condition.eq(condition)]
-                        x = np.arange(len(g)) + (j-1)*.17
-                        left.vlines(x, g.q25_change, g.q75_change, color=colours[j], linewidth=1.2)
-                        left.scatter(x, g.median_change, marker=markers[j], color=colours[j], s=20, label=condition)
-                        right.scatter(x, g.lost_n, marker=markers[j], color=colours[j], s=20,
-                                      label=condition, zorder=3)
-                        right.scatter(x, -g.gained_n, marker=markers[j], facecolors="none",
-                                      edgecolors=colours[j], s=26, zorder=3)
-                    for ax in (left, right):
-                        ax.set_xticks(range(len(g)), [setting_label(v) for v in g.setting_value])
-                        ax.axhline(0, color="0.6", linewidth=.75, zorder=0)
-                        ax.tick_params(labelsize=8)
-                    if row == len(shown) - 1:
-                        for ax in (left, right):
-                            ax.set_xlabel("Candidate setting", fontsize=9)
-                    left.set_title(FEATURE_LABELS[feature], fontsize=9, loc="left")
-                    left.set_ylabel("Paired change", fontsize=8)
-                    right.set_ylabel("Trials lost (+) / gained (−)", fontsize=8)
-                handles, labels = axes[0, 0].get_legend_handles_labels()
-                fig.legend(handles, labels, ncol=3, loc="outside lower center", frameon=False, fontsize=9)
-                pdf.savefig(fig)
-                plt.close(fig)
-    if not reference.empty:
-        for condition in CONDITIONS:
-            g = reference.loc[reference.condition.eq(condition)].reset_index(drop=True)
-            if g.empty:
-                continue
-            fig, (left, right) = plt.subplots(1, 2, figsize=(10, .29*len(g)+1.35),
-                                             sharey=True, layout="constrained")
-            y = np.arange(len(g))
-            left.set_yticks(y, [s.replace("_", " ") for s in g.scenario], fontsize=7)
-            left.invert_yaxis()
-            left.scatter(g.median_absolute_error_s, y, label="Median absolute", s=15)
-            left.scatter(g.median_signed_error_s, y, facecolors="none", edgecolors="black",
-                         label="Median signed", s=24)
-            left.axvline(0, color="0.6", linewidth=.75)
-            left.set_xlabel("Reach onset error (s)")
-            left.legend(frameon=False, fontsize=8)
-            right.barh(y, g.unmatched_or_ambiguous_n, color="#99471c")
-            right.set_xlabel("Unmatched or ambiguous references")
-            fig.suptitle(f"{condition} · independently annotated reach onsets")
-            fig.savefig(output_dir / f"reach_reference_{condition.lower()}.pdf")
-            plt.close(fig)
-
-
-
-def render_qc(qc, configs, output_dir):
-    """Show changes in valid events and in omitted events, by condition."""
-    import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_pdf import PdfPages
-
-    short = {
-        "grab_duration_s": "Grab minimum", "grab_merge_s": "Merge gap",
-        "list_focus_s": "List focus", "target_focus_s": "Target focus",
-        "reach_floor_m_s": "Reach floor", "reach_peak_fraction": "Reach peak fraction",
-        "reach_sustained_s": "Reach sustain", "path_displacement_m": "Path displacement",
-        "use_previous_grab_release": "Search boundary",
-    }
-    labels = {
-        name: " / ".join(f"{short[k]}: {getattr(settings, k):g}" if k != "use_previous_grab_release"
-                         else "Search boundary: release" for k in changed)
-        for name, _, _, settings, changed in configs if changed
-    }
-    variants = [name for name, _, _, _, changed in configs if changed]
-    metrics = ("valid_grabs", "list_visits", "valid_searches", "valid_reaches", "valid_path_ratios")
-    with PdfPages(output_dir / "event_qc_sensitivity.pdf") as pdf:
-        for condition in CONDITIONS:
-            g = qc.loc[qc.condition_name.eq(condition)].set_index("scenario")
-            raw = g.loc[variants, list(metrics)]
-            delta = (raw - g.loc["baseline", list(metrics)].astype(float)).to_numpy(float)
-            finite = np.abs(delta[np.isfinite(delta)])
-            limit = max(1., float(finite.max())) if finite.size else 1.
-            fig, ax = plt.subplots(figsize=(9.5, 7.4), layout="constrained")
-            im = ax.imshow(delta, aspect="auto", cmap="RdBu_r", vmin=-limit, vmax=limit)
-            ax.set_title(f"{condition} · Change in valid events from baseline", loc="left")
-            ax.set_yticks(np.arange(len(variants)), [labels[n] for n in variants], fontsize=8)
-            ax.set_xticks(np.arange(len(metrics)),
-                          ["Grabs", "List visits", "Searches", "Reaches", "Path ratios"])
-            ax.tick_params(length=0)
-            for i, values in enumerate(delta):
-                for j, value in enumerate(values):
-                    label = str(int(value)) if np.isfinite(value) else "NA"
-                    ax.text(j, i, label, ha="center", va="center", fontsize=7,
-                            color="white" if np.isfinite(value) and abs(value)/limit > .7 else "black")
-            fig.colorbar(im, ax=ax, label="Event count difference")
-            pdf.savefig(fig)
-            plt.close(fig)
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -690,36 +650,21 @@ def main(argv=None):
     parser.add_argument("--reach-reference", type=Path, help="Optional independently annotated tracker-clock CSV.")
     parser.add_argument("--figures-from", type=Path, metavar="SWEEP_DIR",
                         help="Replot a saved development sweep; requires the original --holdout-split.")
+    parser.add_argument("--finalize-from", type=Path, metavar="FE04_SWEEP_DIR",
+                        help="Reuse the 28 saved scenarios; verify reference and approved combined focus settings.")
     a = parser.parse_args(argv)
     arguments = [getattr(a, flag.replace("-", "_")) for flag in extraction_flags]
     if a.figures_from is not None:
-        if any(arguments[:3]) or a.reach_reference is not None or a.holdout_split is None:
+        if any(arguments[:3]) or a.reach_reference is not None or a.holdout_split is None or a.finalize_from is not None:
             parser.error("--figures-from requires --holdout-split and no tracker inputs.")
-        manifest = json.loads((a.figures_from / "sensitivity_manifest.json").read_text(encoding="utf-8"))
-        if (manifest.get("participant_partition") != "MOD-09 train only"
-                or manifest.get("development_participants") != 26 or manifest.get("trials") != 312
-                or manifest.get("reserved_tracker_reads") != 0):
-            parser.error("--figures-from requires an FE-03 development-only sweep.")
-        if hashlib.sha256(a.holdout_split.read_bytes()).hexdigest() != manifest["input_sha256"]["split"]:
-            parser.error("Frozen split hash does not match the saved sweep.")
-        split = read_split(a.holdout_split)
-        source = a.figures_from / "trial_sensitivity.csv"
-        digest = hashlib.sha256(source.read_bytes()).hexdigest()
-        if manifest.get("trial_sensitivity_sha256", digest) != digest:
-            parser.error("Trial sensitivity CSV hash does not match the saved sweep.")
-        if (manifest.get("search_and_reach_grab_scope") != "all_valid_product_grabs"
-                and "FE-02" not in manifest.get("note", "")):
-            parser.error("Unrecognised extraction scope; cannot label figures reliably.")
-        manifest["trial_sensitivity_sha256"] = digest
-        trial_rows = pd.read_csv(source)
-        validate_sweep(trial_rows, manifest["scenarios"], set(split.loc[split.split.eq("train"), "participant_id"]))
+        trial_rows, manifest = checked_saved_sweep(a.figures_from, a.holdout_split)
         render_threshold_figures(trial_rows, compare(trial_rows), manifest, a.output_dir)
         print(f"Threshold figures: {a.output_dir}")
         return
     missing = ["--"+flag for flag, value in zip(extraction_flags, arguments) if value is None]
     if missing:
         parser.error("extraction requires " + ", ".join(missing))
-    run(*arguments, a.output_dir, a.reach_reference)
+    run(*arguments, a.output_dir, a.reach_reference, finalize_from=a.finalize_from)
 
 
 if __name__ == "__main__":
