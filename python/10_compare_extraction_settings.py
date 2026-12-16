@@ -452,7 +452,9 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
     baseline = trial_rows.loc[trial_rows.scenario.eq("baseline"), [*TRIAL_KEY, *FEATURES]]
     paired = trial_rows.merge(baseline, on=TRIAL_KEY, suffixes=("", "_baseline"), validate="many_to_one")
     groups = paired.groupby(["scenario", "condition_name"], sort=False)
-    stats = summary.set_index(["scenario", "condition", "feature"], verify_integrity=True)
+    stats = summary.set_index(["scenario", "condition", "feature"])
+    if not stats.index.is_unique:
+        raise ValueError("Duplicate scenario, condition and feature summary keys.")
     output_dir.mkdir(parents=True, exist_ok=False)
     notes = [
         "# Extraction-setting comparison captions", "", f"Source: {scope}.",
