@@ -144,8 +144,7 @@ def draw(data, features, row_offset):
         if len(observed):
             pad = .04 * max(float(np.ptp(observed)), limits[1] - limits[0])
             lo, hi = float(observed.min()), float(observed.max())
-            limits = (lo - pad if lo < limits[0] else limits[0],
-                      hi + pad if hi > limits[1] else limits[1])
+            limits = (min(lo - pad, limits[0]), max(hi + pad, limits[1]))
         letter = chr(65 + row_offset + row)
         header = f"{label} ({unit})" if len(features) == 1 else f"{letter}   {label} ({unit})"
         axs[row, 0].text(0, 1.09, header, transform=axs[row, 0].transAxes,
@@ -156,7 +155,8 @@ def draw(data, features, row_offset):
                 ax.text(.5, 1.31, condition, transform=ax.transAxes, fontsize=9.5, fontweight="bold",
                         color=colour, ha="center", va="bottom", clip_on=False)
             ax.set(xlim=(-.42, 3.42), ylim=limits, xticks=LEVELS)
-            ax.yaxis.set_major_locator(FixedLocator(ticks) if ticks is not None else MaxNLocator(4))
+            ax.yaxis.set_major_locator(FixedLocator(ticks) if ticks is not None
+                                       else MaxNLocator(4, integer=unit == "count"))
             ax.tick_params(axis="y", left=j == 0, labelleft=j == 0, length=2.5, pad=3)
             ax.tick_params(axis="x", length=2.5, pad=2, labelbottom=row == len(features) - 1)
             ax.grid(axis="y", linewidth=.55, color="#e0e4e9")
@@ -191,13 +191,14 @@ def captions():
     return "\n\n".join((
         "# Descriptive feature figures",
         "The figures describe 384 trials from 32 participants at difficulty levels 0–3. "
-        "They show feature distributions without testing prediction accuracy.",
+        "They show measurement distributions without testing prediction accuracy. "
+        "These full-cohort plots are descriptive; they are not inputs to threshold or model selection.",
         "**A–C. Trial performance, mental demand and pace.** Percentage of correct products collected, "
-        "self-reported mental demand and median time between grabs. " + shared,
+        "mental demand rating and median duration between product grabs. " + shared,
         "**D–G. Shopping list use and product search.** Number and total duration of shopping list "
-        "rechecks, product search duration and focus duration on non-task objects. " + shared + " " + scope,
-        "**H–J. Head rotation and reaching.** Head rotation during search, time from reach start to grab "
-        "and hand travel relative to straight-line distance. " + shared + " " + scope,
+        "rechecks, locating duration and duration of focus on non-task objects during search. " + shared + " " + scope,
+        "**H–J. Head rotation and reaching.** Median total head rotation during search, median duration "
+        "to reach a product and median ratio of reach path length to straight-line distance. " + shared + " " + scope,
     )) + "\n"
 
 
@@ -242,8 +243,8 @@ def main(argv=None):
             plt.close(fig)
             pos += len(features)
     (args.output_dir / "figure_captions.md").write_text(
-        captions() + "\\n" + "\\n".join(f"- {name}: {feature[1]} ({feature[2]})"
-                                       for name, feature in zip(FILENAMES, FEATURES)) + "\\n",
+        captions() + "\n" + "\n".join(f"- {name}: {feature[1]} ({feature[2]})"
+                                     for name, feature in zip(FILENAMES, FEATURES)) + "\n",
         encoding="utf-8")
     provenance = {
         "source_schema": manifest["schema_version"],
