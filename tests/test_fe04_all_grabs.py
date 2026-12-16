@@ -84,6 +84,14 @@ class AllGrabTests(unittest.TestCase):
             after = pd.read_csv(revised / "trial_features.csv").iloc[0]
             pd.testing.assert_series_equal(before[list(extractor.FEATURE_ORDER[:5])],
                                            after[list(extractor.FEATURE_ORDER[:5])])
+            sensitivity = importlib.import_module("10_compare_extraction_settings")
+            catalogue_obj = extractor.fe01.parse_correct_lists(catalogue)
+            meta = {"difficulty_level": 0, "language": "EN"}
+            _, _, _, features, qc, _ = next(sensitivity.measure_trial(meta, tracker, catalogue_obj))
+            for feature, value in features.items():
+                np.testing.assert_allclose(value, after[feature], equal_nan=True)
+            self.assertEqual(qc["valid_searches"], 4)
+            self.assertEqual(qc["valid_reaches"], 4)
             self.assertAlmostEqual(after["median_product_search_duration_seconds"], .4)
             self.assertAlmostEqual(after["median_reach_start_to_grab_seconds"], .29)
             manifest = json.loads((revised / "feature_extraction_manifest.json").read_text())
