@@ -19,7 +19,6 @@ import pandas as pd
 
 CONDITIONS = ("Visual", "Auditory", "Cognitive")
 COLOURS = ("#0072B2", "#9C4500", "#007454")
-MARKERS = ("o", "s", "^")
 LEVELS = (0, 1, 2, 3)
 FEATURES = (
     ("correct_products_collected_percent", "Percentage of correct products collected", "%", (0, 104), (0, 25, 50, 75, 100)),
@@ -126,7 +125,7 @@ def feature_values(data, feature, condition, level):
     return np.sort(values)
 
 
-def marks(ax, x, values, colour, marker):
+def marks(ax, x, values, colour):
     # Horizontal jitter is solely for visibility. All measured values are unchanged.
     offsets = (np.random.default_rng(31 + x).permutation(np.linspace(-.19, .19, len(values)))
                if len(values) > 1 else np.zeros(len(values)))
@@ -135,7 +134,7 @@ def marks(ax, x, values, colour, marker):
                boxprops={"facecolor": colour, "alpha": .18, "edgecolor": colour},
                whiskerprops={"color": colour}, capprops={"color": colour},
                medianprops={"color": "#202630", "linewidth": 1.3})
-    ax.scatter(x + offsets, values, marker=marker, s=12, linewidths=0,
+    ax.scatter(x + offsets, values, marker="o", s=12, linewidths=0,
                color=colour, alpha=.5, zorder=3)
 
 
@@ -158,7 +157,7 @@ def draw(data, features, row_offset):
         ylabel = label if unit == "count" else f"{label} ({unit})"
         axs[row, 0].set_ylabel(fill(ylabel, width=26, break_long_words=False, break_on_hyphens=False),
                               fontsize=9)
-        for j, (condition, colour, marker) in enumerate(zip(CONDITIONS, COLOURS, MARKERS)):
+        for j, (condition, colour) in enumerate(zip(CONDITIONS, COLOURS)):
             ax = axs[row, j]
             if row == 0:
                 ax.set_title(condition, fontsize=9, weight="bold", color=colour)
@@ -176,12 +175,8 @@ def draw(data, features, row_offset):
             for level in LEVELS:
                 values = groups[condition, level]
                 if len(values):
-                    marks(ax, level, values, colour, marker)
-                if len(values) < 32:
-                    ax.text(level, .97, f"n = {len(values)}", transform=ax.get_xaxis_transform(),
-                            fontsize=7.0, va="top", ha="center", color="#202630", zorder=7,
-                            bbox={"facecolor": "white", "edgecolor": "none", "pad": .35})
-    fig.supxlabel("Assigned difficulty level", fontsize=10)
+                    marks(ax, level, values, colour)
+    fig.supxlabel("Difficulty level", fontsize=10)
     return fig
 
 
@@ -191,7 +186,8 @@ def captions():
             "They are descriptive, not evidence of prediction accuracy, and are not used to select "
             "thresholds or models. Each dot represents one usable session. Boxes show the middle 50%, "
             "central lines show medians, and whiskers extend to observations within 1.5 IQR. "
-            "All observations are shown. Each group has up to 32 observations; n = 0 indicates no usable values. "
+            "All usable observations are shown as circles. Each group has up to 32 observations; "
+            "sample sizes and missing counts are reported in the tables below, where n = 0 indicates no usable values. "
             "Missing measurements are not replaced with zeros. Each measurement uses the same vertical "
             "scale across conditions. Every valid product grab is eligible, including repeated and off-list "
             "grabs. Search and reach require recorded focus on the grabbed product. Reaching also requires "

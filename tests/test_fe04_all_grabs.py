@@ -214,9 +214,17 @@ class AllGrabTests(unittest.TestCase):
             try:
                 self.assertGreaterEqual(fig.axes[0].get_ylim()[1], 7.5)
                 self.assertEqual(fig.axes[0].get_ylim(), fig.axes[2].get_ylim())
-                self.assertIn("Assigned difficulty level", [x.get_text() for x in fig.texts])
+                self.assertIn("Difficulty level", [x.get_text() for x in fig.texts])
                 self.assertIn("Median duration", fig.axes[0].get_ylabel())
-                self.assertIn("n = 0", [x.get_text() for x in fig.axes[0].texts])
+                self.assertFalse(any(t.get_text().startswith("n =") for ax in fig.axes for t in ax.texts))
+                from matplotlib.markers import MarkerStyle
+                circle = MarkerStyle("o")
+                expected_path = circle.get_path().transformed(circle.get_transform())
+                for ax in fig.axes:
+                    for collection in ax.collections:
+                        for path in collection.get_paths():
+                            np.testing.assert_array_equal(path.vertices, expected_path.vertices)
+                            np.testing.assert_array_equal(path.codes, expected_path.codes)
             finally:
                 plotter.plt.close(fig)
             source.write_bytes(source.read_bytes() + b"\n")
