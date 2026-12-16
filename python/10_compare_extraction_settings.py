@@ -547,18 +547,17 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                     ax.set(xlim=(-.5, len(names)-.5), xticks=range(len(names)), xticklabels=ticks)
                     ax.tick_params(axis="x", labelsize=9, labelbottom=row == len(indices) - 1)
                     ax.yaxis.set_major_locator(MaxNLocator(4))
-                # Shared row limits retain all observations. Reserve space above zero
-                # so the reference label cannot overlap the reference observations.
+                # Keep the shared limits and place the label away from the zero line.
                 ax = axes[row, 0]
                 if max_change <= 1e-9:
                     ax.set_ylim(-.05, .05)
                     ax.set_yticks([0])
-                else:
-                    lo, hi = ax.get_ylim()
-                    ax.set_ylim(lo, max(hi, .15 * (hi - lo)))
+                lo, hi = ax.get_ylim()
+                top = -lo / (hi - lo) < .5
                 for ax in axes[row]:
-                    ax.text(ref, .97, "Reference", transform=ax.get_xaxis_transform(),
-                            ha="center", va="top", fontsize=7.5, color="#475569")
+                    ax.text(ref, .96 if top else .04, "Reference",
+                            transform=ax.get_xaxis_transform(), rotation=90, ha="center",
+                            va="top" if top else "bottom", fontsize=8, color="#475569")
             fig.supxlabel(setting_labels[i - 1], fontsize=10)
             filename = f"{i:02d}_{stem}.pdf"
             fig.savefig(output_dir / filename, metadata={"Title": title, "Subject": scope})
