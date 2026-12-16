@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 import hashlib
 import importlib
 import json
@@ -21,18 +21,7 @@ TRIAL_KEY = list(fe02.TRIAL_ID)
 FEATURES = fe02.FEATURE_ORDER[2:]
 
 
-@dataclass(frozen=True)
-class Settings:
-    grab_duration_s: float = 0.20
-    grab_merge_s: float = 0.10
-    list_focus_s: float = 0.0
-    target_focus_s: float = 0.0
-    reach_floor_m_s: float = 0.05
-    reach_peak_fraction: float = 0.05
-    reach_sustained_s: float = 0.10
-    path_displacement_m: float = 0.02
-    use_previous_grab_release: bool = False
-
+Settings = fe01.ExtractionSettings
 
 BASELINE = Settings()
 OPTIONS = {
@@ -128,10 +117,6 @@ def median(values):
     return float(np.median(values)) if len(values) else np.nan
 
 
-def minimum_duration(episodes, threshold):
-    return tuple(e for e in episodes if e.focus_duration_seconds >= threshold - 1e-9)
-
-
 def measure_trial(meta, tracker, catalogue, labelled_reaches=None):
     """Read each development tracker once and reuse unchanged signal stages."""
     cache = fe01._TrialSignalCache(tracker)
@@ -150,7 +135,7 @@ def measure_trial(meta, tracker, catalogue, labelled_reaches=None):
         grabs = grab_result.events
         if settings.list_focus_s not in visit_cache:
             visit_cache[settings.list_focus_s] = fe01.detect_list_visits(
-                minimum_duration(focus.episodes, settings.list_focus_s)
+                fe01.minimum_focus_duration(focus.episodes, settings.list_focus_s)
             )
         visits = visit_cache[settings.list_focus_s]
         if settings.target_focus_s not in target_cache:

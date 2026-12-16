@@ -92,6 +92,19 @@ class AllGrabTests(unittest.TestCase):
                 np.testing.assert_allclose(value, after[feature], equal_nan=True)
             self.assertEqual(qc["valid_searches"], 4)
             self.assertEqual(qc["valid_reaches"], 4)
+            # The non-default final run must reproduce the corresponding sweep scenario.
+            selected = extractor.fe01.ExtractionSettings(list_focus_s=.1)
+            configured = root / "configured"
+            extractor.run_extraction(performance, raw, catalogue, configured,
+                                     all_grabs=True, settings=selected)
+            final = pd.read_csv(configured / "trial_features.csv").iloc[0]
+            alternatives = {name: values for name, _, _, values, _, _ in
+                            sensitivity.measure_trial(meta, tracker, catalogue_obj)}
+            for feature, value in alternatives["list_focus_s=0.1"].items():
+                np.testing.assert_allclose(value, final[feature], equal_nan=True)
+            selected_manifest = json.loads((configured / "feature_extraction_manifest.json").read_text())
+            self.assertEqual(selected_manifest["extraction_settings"]["list_focus_s"], .1)
+            self.assertEqual(len(pd.read_csv(configured / "shopping_list_visits.csv")), 1)
             self.assertAlmostEqual(after["median_product_search_duration_seconds"], .4)
             self.assertAlmostEqual(after["median_reach_start_to_grab_seconds"], .29)
             manifest = json.loads((revised / "feature_extraction_manifest.json").read_text())
@@ -145,7 +158,7 @@ class AllGrabTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "trial_features.csv"
             frame = pd.DataFrame(
-                [(f"S{n:02d}", condition, level) for n in range(32)
+                [(f"P{n:02d}", condition, level) for n in range(1, 33)
                  for condition in ("Visual", "Auditory", "Cognitive") for level in range(4)],
                 columns=["participant_id", "condition_name", "difficulty_level"],
             )
@@ -164,8 +177,30 @@ class AllGrabTests(unittest.TestCase):
                         "trial_count": 384,
                         "trial_features_sha256": extractor.hashlib.sha256(source.read_bytes()).hexdigest()}
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            split = root / "participant_holdout_split.csv"
+            pd.DataFrame({
+                "participant_id": [f"P{n:02d}" for n in range(1, 33)],
+                "participant_group": ["Young"] * 16 + ["Old"] * 16,
+                "split": (["train"] * 13 + ["test"] * 3) * 2,
+            }).to_csv(split, index=False)
+            split_manifest = root / "sensitivity_manifest.json"
+            split_manifest.write_text(json.dumps({"input_sha256": {
+                "split": extractor.hashlib.sha256(split.read_bytes()).hexdigest()}}))
             figures = root / "figures"
-            plotter.main([str(source), str(figures)])
+            plotter.main([str(source), str(figures), "--holdout-split", str(split),
+                          "--split-manifest", str(split_manifest)])
+            train = pd.read_csv(figures / "trial_features_train.csv")
+            self.assertEqual(len(train), 312)
+            self.assertEqual(set(train.participant_id),
+                             set(pd.read_csv(split).query("split == 'train'").participant_id))
+            self.assertEqual(list(train.columns), list(frame.columns))
+            self.assertTrue(train.loc[train.condition_name.eq("Visual") &
+                                      train.difficulty_level.eq(0), focus].isna().all())
+            self.assertTrue(all((figures / name).read_bytes().startswith(b"%PDF-")
+                                for name in plotter.FILENAMES))
+            split.write_bytes(split.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                plotter.training_trials(frame, split, split_manifest)
             stats = pd.read_csv(figures / "descriptive_plot_statistics.csv")
             empty = stats.loc[stats.feature.eq(focus) & stats.condition.eq("Visual")
                               & stats.difficulty_level.eq(0)].iloc[0]

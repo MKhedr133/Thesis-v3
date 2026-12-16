@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import hashlib
 import importlib
 import json
@@ -67,7 +68,8 @@ def _same_trial(metadata, selector: tuple[str, str, str, int]) -> bool:
     ) == (participant, session, filename)
 
 
-def _make_worked_trace(metadata, cache, visits, grabs, grab_number: int, *, all_grabs: bool = False) -> dict:
+def _make_worked_trace(metadata, cache, visits, grabs, grab_number: int, *,
+                       all_grabs: bool = False, settings=None) -> dict:
     """Save exact extracted event boundaries and their recorded hand samples."""
     if not 1 <= grab_number <= len(grabs):
         raise ValueError("Worked example grab number is outside the valid-grab table.")
@@ -107,7 +109,9 @@ def _make_worked_trace(metadata, cache, visits, grabs, grab_number: int, *, all_
     def relative(value):
         return float(value - left) if value is not None else None
 
-    config = fe01.ReachDetectionConfig()
+    settings = settings or fe01.ExtractionSettings()
+    config = fe01.ReachDetectionConfig(settings.reach_floor_m_s, settings.reach_peak_fraction,
+                                        settings.reach_sustained_s)
     speeds = [s.step_speed_meters_per_second for s in samples
               if s.timestamp_seconds >= search and s.is_valid
               and number(s.step_speed_meters_per_second) is not None]
@@ -140,12 +144,15 @@ def run_extraction(
     performance: Path, raw_root: Path, correct_lists: Path, output_dir: Path,
     *, mental_demand: Path | None = None, limit: int | None = None,
     worked_example: tuple[str, str, str, int] | None = None,
-    all_grabs: bool = False,
+    all_grabs: bool = False, settings: fe01.ExtractionSettings | None = None,
 ) -> tuple[Path, ...]:
     """Write an isolated descriptive run. Never overwrite an earlier run."""
     output_dir = Path(output_dir)
     if output_dir.exists():
         raise FileExistsError(f"Choose a new descriptive output directory: {output_dir}")
+    if settings is not None and not all_grabs:
+        raise ValueError("Explicit settings require --all-grabs.")
+    configuration = settings or fe01.ExtractionSettings()
     trace = None
 
     missing_focus_keys = []
@@ -161,11 +168,13 @@ def run_extraction(
             if trace is not None:
                 raise ValueError("Worked example selector matched more than one trial.")
             trace = _make_worked_trace(
-                metadata, cache, visits, grabs, worked_example[3], all_grabs=all_grabs)
+                metadata, cache, visits, grabs, worked_example[3],
+                all_grabs=all_grabs, settings=configuration)
 
     result = fe01.run_full_extraction(
         performance, raw_root, correct_lists, None, limit=limit,
-        mental_demand_path=mental_demand, all_grabs=all_grabs, on_extracted_trial=collect,
+        mental_demand_path=mental_demand, all_grabs=all_grabs,
+        settings=settings, on_extracted_trial=collect,
     )
     if worked_example is not None and trace is None:
         raise ValueError("No processed trial matched the worked example selector.")
@@ -203,12 +212,18 @@ def run_extraction(
         files.append("worked_trace.json")
     manifest = {
         "schema_version": "fe04_all_grabs_v1" if all_grabs else "fe02_v1",
-        "settings_status": "historical_settings_not_scientifically_validated",
+        "settings_status": ("explicit_settings_detector_validation_not_established"
+                            if settings is not None else "historical_settings_not_scientifically_validated"),
+        "extraction_settings": asdict(configuration),
         "recorded_code_to_study_level": STUDY_LEVEL,
-        "grab_settings": fe01.GrabDetectionConfig()._asdict(),
-        "reach_settings": fe01.ReachDetectionConfig()._asdict(),
-        "list_focus_minimum_seconds": None,
-        "minimum_straight_distance_m": 0.02,
+        "grab_settings": fe01.GrabDetectionConfig(configuration.grab_duration_s,
+                                                    configuration.grab_merge_s)._asdict(),
+        "reach_settings": fe01.ReachDetectionConfig(configuration.reach_floor_m_s,
+                                                     configuration.reach_peak_fraction,
+                                                     configuration.reach_sustained_s)._asdict(),
+        "list_focus_minimum_seconds": configuration.list_focus_s or None,
+        "target_focus_minimum_seconds": configuration.target_focus_s or None,
+        "minimum_straight_distance_m": configuration.path_displacement_m,
         "performance_definition": "official_percentage_or_correct_count_out_of_20",
         "catalogue_uses_recorded_difficulty": True,
         "intended_use": "descriptive_extraction_not_a_replacement_for_frozen_model_inputs",
@@ -233,7 +248,9 @@ def run_extraction(
     if all_grabs:
         manifest.update(
             search_and_reach_grab_scope="all_valid_product_grabs",
-            search_boundary="previous_valid_grab_start_or_later_completed_list_visit",
+            search_boundary=("previous_valid_grab_release_or_later_completed_list_visit"
+                             if configuration.use_previous_grab_release else
+                             "previous_valid_grab_start_or_later_completed_list_visit"),
             reach_requires_target_focus=True,
             trial_features_sha256=hashlib.sha256((output_dir / "trial_features.csv").read_bytes()).hexdigest(),
         )
@@ -253,6 +270,8 @@ def main(argv=None) -> int:
     parser.add_argument("--mental-demand", type=Path)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--settings", type=Path,
+                        help="Complete nine-field extraction configuration JSON; requires --all-grabs.")
     parser.add_argument("--all-grabs", action="store_true",
                         help="Include repeat and off-list grabs in descriptive search and reach measures.")
     parser.add_argument("--worked-example", nargs=4, metavar=("PARTICIPANT", "SESSION", "TRACKER", "GRAB_NUMBER"),
@@ -266,9 +285,15 @@ def main(argv=None) -> int:
         except ValueError:
             parser.error("GRAB_NUMBER must be a positive integer.")
         selector = (participant, session, tracker, number)
+    settings = None
+    if args.settings is not None:
+        values = json.loads(args.settings.read_text(encoding="utf-8-sig"))
+        if not isinstance(values, dict) or set(values) != set(asdict(fe01.ExtractionSettings())):
+            parser.error("--settings must contain exactly the nine extraction-setting fields.")
+        settings = fe01.ExtractionSettings(**values)
     files = run_extraction(args.performance, args.raw_root, args.correct_lists, args.output_dir,
                            mental_demand=args.mental_demand, limit=args.limit, worked_example=selector,
-                           all_grabs=args.all_grabs)
+                           all_grabs=args.all_grabs, settings=settings)
     for path in files:
         print(path)
     return 0
