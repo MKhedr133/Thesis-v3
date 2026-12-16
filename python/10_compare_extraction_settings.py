@@ -464,7 +464,9 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
         "across their available paired sessions within the condition. Missing pairs are excluded, "
         "not imputed. A participant contributes when at least one pair is available. Boxes show the "
         "middle 50%, lines show medians, whiskers extend to observations within 1.5 IQR, and all "
-        "participant summaries are shown. The reference setting is shaded and has zero paired change.",
+        "participant summaries are shown. The shaded column labelled Reference has zero paired change. "
+        "When every displayed change has magnitude at most 1e-9, the vertical axis shows zero "
+        "without a scientific-notation offset. Numerical outputs are unchanged.",
         "The tables give participant counts and paired and usable session counts, out of "
         "26 participants and 104 sessions per condition. None means no minimum focus duration.",
         "The tables report participant-level median absolute changes (median across participant medians "
@@ -503,6 +505,7 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                           "|---|---|---|---:|---:|---:|---:|---:|"])
             for row, index in enumerate(indices):
                 feature = FEATURES[index]
+                max_change = 0.
                 for col, (condition, colour) in enumerate(zip(CONDITIONS, colours)):
                     ax = axes[row, col]
                     ax.axvspan(ref - .42, ref + .42, color="#EDF0F3", lw=0)
@@ -521,6 +524,7 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                         label = threshold_tick(setting, value)
                         ticks.append(label)
                         if len(signed):
+                            max_change = max(max_change, float(signed.abs().max()))
                             ax.boxplot(signed.to_numpy(), positions=[x], widths=.48, whis=1.5,
                                        showfliers=False, patch_artist=True, manage_ticks=False,
                                        boxprops={"facecolor": colour, "alpha": .18, "edgecolor": colour},
@@ -543,6 +547,18 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                     ax.set(xlim=(-.5, len(names)-.5), xticks=range(len(names)), xticklabels=ticks)
                     ax.tick_params(axis="x", labelsize=9, labelbottom=row == len(indices) - 1)
                     ax.yaxis.set_major_locator(MaxNLocator(4))
+                # Shared row limits retain all observations. Reserve space above zero
+                # so the reference label cannot overlap the reference observations.
+                ax = axes[row, 0]
+                if max_change <= 1e-9:
+                    ax.set_ylim(-.05, .05)
+                    ax.set_yticks([0])
+                else:
+                    lo, hi = ax.get_ylim()
+                    ax.set_ylim(lo, max(hi, .15 * (hi - lo)))
+                for ax in axes[row]:
+                    ax.text(ref, .97, "Reference", transform=ax.get_xaxis_transform(),
+                            ha="center", va="top", fontsize=7.5, color="#475569")
             fig.supxlabel(setting_labels[i - 1], fontsize=10)
             filename = f"{i:02d}_{stem}.pdf"
             fig.savefig(output_dir / filename, metadata={"Title": title, "Subject": scope})
