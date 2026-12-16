@@ -443,7 +443,6 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.ticker import MaxNLocator
-    from textwrap import fill
 
     settings = manifest["scenarios"]
     reference = settings["baseline"]
@@ -464,25 +463,39 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
         "not imputed. A participant contributes when at least one pair is available. Boxes show the "
         "middle 50%, lines show medians, whiskers extend to observations within 1.5 IQR, and all "
         "participant summaries are shown. The reference setting is shaded and has zero paired change.",
-        "Tick annotations show participants (p), paired sessions (t), and usable sessions (v), out of "
+        "The tables give participant counts and paired and usable session counts, out of "
         "26 participants and 104 sessions per condition. None means no minimum focus duration.",
         "The tables report participant-level median absolute changes (median across participant medians "
         "of absolute session differences), complete four-level pairs, and session-level lost/gained "
         "counts. The existing CSV summaries retain all session-level effects and valid-event counts.",
         "",
     ]
-    style = {"font.size": 8, "axes.spines.top": False, "axes.spines.right": False,
+    change_labels = (
+        "Change in grab interval (s)", "Change in recheck count",
+        "Change in recheck duration (s)", "Change in locating duration (s)",
+        "Change in non-task focus (s)", "Change in head rotation (°)",
+        "Change in reach duration (s)", "Change in reach path ratio",
+    )
+    setting_labels = (
+        "Minimum product grab duration (s)", "Maximum grab merge gap (s)",
+        "Minimum shopping list focus duration (s)", "Minimum product focus duration (s)",
+        "Minimum controller speed (m/s)", "Threshold relative to peak speed (%)",
+        "Minimum sustained movement duration (s)", "Minimum straight-line reach distance (m)",
+        "Start of product search",
+    )
+    style = {"font.size": 9, "axes.spines.top": False, "axes.spines.right": False,
              "axes.linewidth": .65, "pdf.fonttype": 42}
-    with plt.rc_context(style), PdfPages(output_dir / "extraction_setting_comparisons.pdf") as pdf:
+    metadata = {"Title": "Extraction-setting comparisons", "Subject": scope}
+    with plt.rc_context(style), PdfPages(output_dir / "extraction_setting_comparisons.pdf",
+                                         metadata=metadata) as pdf:
         for i, (setting, stem, title, xlabel, indices) in enumerate(THRESHOLD_FIGURES, 1):
             variants = sorted((cfg[setting], name) for name, cfg in settings.items()
                               if name == "baseline" or
                               {k for k in reference if cfg[k] != reference[k]} == {setting})
             values, names = zip(*variants)
             ref = names.index("baseline")
-            fig, axes = plt.subplots(len(indices), 3, figsize=(7.1, 2.45 * len(indices) + .8),
-                                     sharey="row", squeeze=False, layout="constrained")
-            fig.suptitle(f"{title}\n{scope} · 26 development participants", fontsize=11, weight="medium")
+            fig, axes = plt.subplots(len(indices), 3, figsize=(7.1, 2.35 * len(indices) + .35),
+                                     sharex="col", sharey="row", squeeze=False, layout="constrained")
             notes.extend([f"## {i}. {title}", "", f"`{i:02d}_{stem}.pdf`", "",
                           "| Measurement | Condition | Setting | Participants | Paired / usable sessions | Complete pairs | Lost / gained | Median absolute change |",
                           "|---|---|---|---:|---:|---:|---:|---:|"])
@@ -497,14 +510,14 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                     if row == 0:
                         ax.set_title(condition, color=colour, fontsize=9, weight="bold")
                     if col == 0:
-                        ax.set_ylabel(fill("Change in " + FEATURE_LABELS[feature].lower(), 29))
+                        ax.set_ylabel(change_labels[index])
                     ticks = []
                     for x, (value, name) in enumerate(variants):
                         group = groups.get_group((name, condition))
                         signed, absolute = participant_changes(group, feature)
                         record = stats.loc[(name, condition, feature)]
                         label = threshold_tick(setting, value)
-                        ticks.append(f"{label}{'*' if x == ref else ''}\n{len(signed)}p/{int(record.paired_n)}t\n{int(record.setting_valid)}v")
+                        ticks.append(label)
                         if len(signed):
                             ax.boxplot(signed.to_numpy(), positions=[x], widths=.48, whis=1.5,
                                        showfliers=False, patch_artist=True, manage_ticks=False,
@@ -526,11 +539,11 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
                                      f"{len(signed)} | {int(record.paired_n)} / {int(record.setting_valid)} | "
                                      f"{complete} | {int(record.lost_n)} / {int(record.gained_n)} | {med_abs} |")
                     ax.set(xlim=(-.5, len(names)-.5), xticks=range(len(names)), xticklabels=ticks)
-                    ax.tick_params(axis="x", labelsize=7)
+                    ax.tick_params(axis="x", labelsize=9, labelbottom=row == len(indices) - 1)
                     ax.yaxis.set_major_locator(MaxNLocator(4))
-            fig.supxlabel(xlabel + " (* reference)", fontsize=9)
+            fig.supxlabel(setting_labels[i - 1], fontsize=10)
             filename = f"{i:02d}_{stem}.pdf"
-            fig.savefig(output_dir / filename)
+            fig.savefig(output_dir / filename, metadata={"Title": title, "Subject": scope})
             pdf.savefig(fig)
             plt.close(fig)
             notes.append("")
