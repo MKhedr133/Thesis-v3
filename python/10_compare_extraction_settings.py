@@ -491,6 +491,7 @@ def render_threshold_figures(aligned, output_dir, *, upstream_only=False):
             fig.subplots_adjust(left=.148, right=.985, bottom=.39, top=.775, wspace=.105)
             fig.text(.028, .934, title, size=13, weight="bold")
             fig.text(.028, .88, f"Reference  {ref}     /     Alternative − reference")
+            extent = 0.0
             for ax, condition, colour in zip(axes, CONDITIONS, COLOURS):
                 ax.set_title(condition, color=colour, weight="bold", size=10)
                 ax.set_axisbelow(True)
@@ -504,6 +505,7 @@ def render_threshold_figures(aligned, output_dir, *, upstream_only=False):
                                     (aligned.condition_name == condition)]
                     signed, absolute = participant_changes(g, feature)
                     if len(signed):
+                        extent = max(extent, signed.abs().max())
                         ax.boxplot(signed, positions=[x], widths=.48, whis=1.5, showfliers=False,
                                    patch_artist=True, manage_ticks=False,
                                    boxprops=dict(facecolor=colour+"25", edgecolor=colour),
@@ -523,7 +525,12 @@ def render_threshold_figures(aligned, output_dir, *, upstream_only=False):
                 ax.set_xlim(-.5, len(values)-.5)
                 ax.margins(y=.10)
             axes[0].set_ylabel("Change in " + measure.lower(), fontsize=9, labelpad=3)
-            axes[0].yaxis.set_major_locator(MaxNLocator(nbins=5))
+            if extent == 0:
+                # A shared axis containing only zero can pick up round-off from axhline.
+                axes[0].set_ylim(-1, 1)
+                axes[0].set_yticks([0])
+            else:
+                axes[0].yaxis.set_major_locator(MaxNLocator(nbins=5))
             for j, label in enumerate(("People", "Pairs", "Ref/alt", "Changed", "Abs. Δ")):
                 axes[0].text(-.11, -.215 - j*.126, label, ha="right", size=8, transform=axes[0].transAxes)
             fig.text(.028, .035, "Ref/alt counts available sessions out of 104. Changed counts pairs with a change above rounding tolerance.", size=8)
