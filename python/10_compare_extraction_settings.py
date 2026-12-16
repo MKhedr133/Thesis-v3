@@ -139,7 +139,7 @@ def measure_trial(meta, tracker, catalogue, labelled_reaches=None):
             )
         visits = visit_cache[settings.list_focus_s]
         if settings.target_focus_s not in target_cache:
-            target_cache[settings.target_focus_s] = minimum_duration(
+            target_cache[settings.target_focus_s] = fe01.minimum_focus_duration(
                 focus.episodes, settings.target_focus_s
             )
         s_key = (g_key, settings.list_focus_s, settings.target_focus_s,
