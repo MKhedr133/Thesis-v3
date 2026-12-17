@@ -112,7 +112,8 @@ def median(values):
     return float(np.median(values)) if len(values) else np.nan
 
 
-def measure_trial(meta, tracker, catalogue, labelled_reaches=None, configurations=None):
+def measure_trial(meta, tracker, catalogue, labelled_reaches=None, configurations=None,
+                  *, reach_methods=None, event_rows=None):
     """Read each development tracker once and reuse unchanged signal stages."""
     cache = fe01._TrialSignalCache(tracker)
     focus = fe01._detect_focus_episodes_with_cache(tracker, catalogue, cache=cache)
@@ -152,11 +153,13 @@ def measure_trial(meta, tracker, catalogue, labelled_reaches=None, configuration
         search, locating = search_cache[s_key], locating_cache[s_key]
         reach_params = (settings.reach_floor_m_s, settings.reach_peak_fraction,
                         settings.reach_sustained_s)
-        r_key = (s_key, reach_params)
+        method = (reach_methods or {}).get(name, "raw")
+        r_key = (s_key, reach_params, method)
         if r_key not in reach_cache:
             reach_cache[r_key] = fe01._detect_reach_intervals_with_cache(
                 tracker, grabs, fe01.ReachDetectionConfig(*reach_params),
                 search_intervals=search.intervals, cache=cache, all_grabs=True,
+                reach_method=method,
             )
         reaches = reach_cache[r_key]
         path_key = (r_key, settings.path_displacement_m)
@@ -176,6 +179,17 @@ def measure_trial(meta, tracker, catalogue, labelled_reaches=None, configuration
                     fe01.add_unique_warning(warnings, "reach_duration_unavailable")
             path_cache[path_key] = (median(durations), median(ratios), len(ratios), warnings)
         duration, ratio, n_ratios, path_warnings = path_cache[path_key]
+        if event_rows is not None:
+            for e in reaches.intervals:
+                path_ratio = (fe01._reach_path_ratio(
+                    tracker, e.hand, e.reach_start_seconds, e.grab_start_seconds,
+                    settings.path_displacement_m, [], motion=cache.hand_motion(e.hand))
+                    if e.is_valid else None)
+                event_rows.append({**{k: meta[k] for k in TRIAL_KEY}, "scenario": name,
+                                   "product": e.canonical_product_name, "hand": e.hand,
+                                   "grab_start_seconds": e.grab_start_seconds,
+                                   "reach_start_seconds": e.reach_start_seconds,
+                                   "reach_valid": e.is_valid, "path_ratio": path_ratio})
         annotations = [] if labelled_reaches is None else labelled_reaches
         reach_errors = []
         for product, hand, start, grab, tolerance in annotations:

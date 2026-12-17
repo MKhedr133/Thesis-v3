@@ -1249,6 +1249,58 @@ def prepare_hand_motion(tracker: pd.DataFrame, hand: str) -> HandMotionSeries:
     return HandMotionSeries(hand=hand, samples=tuple(samples), warnings=tuple(warnings))
 
 
+# Experimental alternatives are opt-in. The frozen detector remains the default.
+REACH_METHODS = ("raw", "bridge_zero_20ms", "window_80ms")
+
+
+def _reach_candidate_speeds(samples, method):
+    """Use raw speeds or a trailing 80 ms path-length/time estimate.
+
+    The alternative uses only positions within the candidate search window.
+    Invalid positions and non-increasing timestamps reset the window. Raw
+    positions and distances are never modified.
+    """
+    raw = np.asarray([
+        s.step_speed_meters_per_second if s.is_valid and
+        s.step_speed_meters_per_second is not None else np.nan for s in samples
+    ], dtype=float)
+    if method != "window_80ms":
+        return raw
+    times = np.asarray([s.timestamp_seconds for s in samples], dtype=float)
+    speed = np.full(len(samples), np.nan)
+    start = 0
+    distance = np.zeros(len(samples))
+    for i in range(1, len(samples)):
+        dt = times[i] - times[i-1]
+        if (not samples[i-1].is_valid or not samples[i].is_valid
+                or not np.isfinite(raw[i]) or not np.isfinite(dt) or dt <= 0):
+            start = i
+            continue
+        distance[i] = distance[i-1] + raw[i]*dt
+        if times[i] - times[start] < .08 - 1e-9:
+            continue
+        left = max(times[start], times[i]-.08)
+        at_left = np.interp(left, times[start:i+1], distance[start:i+1])
+        speed[i] = (distance[i]-at_left)/(times[i]-left)
+    return speed
+
+
+def _reach_movement_mask(samples, speeds, threshold, method):
+    """Bridge exactly one recorded zero-speed step, not missing data or a pause."""
+    above = np.isfinite(speeds) & (speeds >= threshold)
+    if method != "bridge_zero_20ms":
+        return above
+    result = above.copy()
+    for i in range(1, len(samples)-1):
+        a,b,c = samples[i-1:i+2]
+        if (not above[i] and speeds[i] == 0.0 and b.step_distance_meters == 0.0
+                and above[i-1] and above[i+1] and a.is_valid and b.is_valid and c.is_valid
+                and 0 < b.timestamp_seconds-a.timestamp_seconds <= .02+1e-9
+                and 0 < c.timestamp_seconds-b.timestamp_seconds <= .02+1e-9):
+            result[i] = True
+    return result
+
+
 def _detect_reach_intervals_with_cache(
     tracker: pd.DataFrame,
     grab_events: Sequence[ProductGrabEvent],
@@ -1257,6 +1309,7 @@ def _detect_reach_intervals_with_cache(
     search_intervals: Sequence[SearchInterval] = (),
     cache: _TrialSignalCache,
     all_grabs: bool = False,
+    reach_method: str = "raw",
 ) -> ReachDetectionResult:
     """Detect the final sustained movement block before each eligible grab.
 
@@ -1265,6 +1318,8 @@ def _detect_reach_intervals_with_cache(
     peak-speed fraction, and sustained duration are provisional historical
     settings and are not validated here.
     """
+    if reach_method not in REACH_METHODS:
+        raise ValueError(f"Unknown reach method: {reach_method}")
     config = config or ReachDetectionConfig()
     if config.absolute_speed_threshold_meters_per_second < 0:
         raise ValueError("absolute_speed_threshold_meters_per_second cannot be negative")
@@ -1353,14 +1408,9 @@ def _detect_reach_intervals_with_cache(
             if sample.timestamp_seconds is not None
             and search_start <= sample.timestamp_seconds <= grab_start
         ]
-        finite_speeds = [
-            float(sample.step_speed_meters_per_second)
-            for sample in candidate_samples
-            if sample.is_valid
-            and sample.step_speed_meters_per_second is not None
-            and np.isfinite(sample.step_speed_meters_per_second)
-        ]
-        if not finite_speeds:
+        speeds = _reach_candidate_speeds(candidate_samples, reach_method)
+        finite_speeds = speeds[np.isfinite(speeds)]
+        if not len(finite_speeds):
             add_unique_warning(warnings, f"reach_onset_not_found:{hand}")
             intervals.append(
                 ReachInterval(
@@ -1378,6 +1428,7 @@ def _detect_reach_intervals_with_cache(
             config.absolute_speed_threshold_meters_per_second,
             config.peak_speed_fraction * peak_speed,
         )
+        movement_mask = _reach_movement_mask(candidate_samples, speeds, threshold, reach_method)
         movement_blocks: list[tuple[list[HandPositionSample], float | None]] = []
         active_block: list[HandPositionSample] = []
         active_block_onset: float | None = None
@@ -1393,9 +1444,8 @@ def _detect_reach_intervals_with_cache(
             active_block = []
             active_block_onset = None
 
-        for sample in candidate_samples:
+        for sample, speed, moving in zip(candidate_samples, speeds, movement_mask):
             timestamp = sample.timestamp_seconds
-            speed = sample.step_speed_meters_per_second
             if timestamp is None or not sample.is_valid or speed is None:
                 close_block()
                 previous_timestamp = None
@@ -1407,7 +1457,7 @@ def _detect_reach_intervals_with_cache(
             if previous_timestamp is not None and timestamp <= previous_timestamp:
                 add_unique_warning(warnings, f"non_monotonic_reach_time:{hand}")
                 close_block()
-            if float(speed) >= threshold:
+            if moving:
                 if not active_block:
                     sample_index = sample_positions.get(id(sample))
                     predecessor = (
