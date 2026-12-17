@@ -103,7 +103,8 @@ def training_trials(data, split_path, split_manifest_path, extraction_manifest=N
         if (saved.get("threshold_selected") is not True
                 or saved.get("final_configuration_check", {}).get("passed") is not True
                 or extraction_manifest is None
-                or extraction_manifest.get("extraction_settings") != saved["scenarios"].get(final)):
+                or extraction_manifest.get("extraction_settings") != saved["scenarios"].get(final)
+                or extraction_manifest.get("reach_method", "raw") != saved.get("reach_method", "raw")):
             raise ValueError("Full-cohort extraction must use the checked selected configuration.")
         for key in ("performance", "correct_lists"):
             if extraction_manifest.get("input_sha256", {}).get(key) != saved["input_sha256"][key]:
@@ -244,6 +245,7 @@ def main(argv=None):
         "trial_features_sha256": digest,
         "extraction_code_sha256": manifest.get("code_sha256", {}),
         "extraction_settings": manifest.get("extraction_settings"),
+        "reach_method": manifest.get("reach_method", "raw"),
         "settings_status": manifest.get("settings_status", "not recorded"),
         "trial_count": len(data),
         "participant_count": int(data.participant_id.nunique()),
@@ -266,3 +268,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+

@@ -118,10 +118,11 @@ class SensitivityTests(unittest.TestCase):
             # condition. Reuse those measurements for other synthetic trials.
             original = sensitivity.measure_trial
             cached = {}
-            def measure(meta, *args):
-                key = (meta["condition_name"], tuple(c[0] for c in args[-1]))
+            def measure(meta, *args, **kwargs):
+                key = (meta["condition_name"], tuple(c[0] for c in args[-1]),
+                       tuple(sorted(kwargs.get("reach_methods", {}).items())))
                 if key not in cached:
-                    cached[key] = list(original(meta, *args))
+                    cached[key] = list(original(meta, *args, **kwargs))
                 for name, family, value, features, qc, errors in cached[key]:
                     yield name, family, value, features, qc.copy(), errors
 
@@ -205,6 +206,50 @@ class SensitivityTests(unittest.TestCase):
                 plotter.training_trials(changed, holdout, final / "sensitivity_manifest.json",
                                        extraction_manifest)
 
+            # Exercise the approved bridge sweep through the same local gate.
+            comparison = tmp / "fe08"
+            comparison.mkdir()
+            rows = []
+            parsed = sensitivity.fe01.parse_correct_lists(catalogue)
+            dev = sensitivity.development_trials(trials, holdout)
+            method_map = {"baseline": "raw", "bridge_zero_20ms": "bridge_zero_20ms"}
+            cfg = [(name, "reach_method", None, sensitivity.FINAL_SETTINGS, ())
+                   for name in method_map]
+            for meta in dev.to_dict("records"):
+                for name, family, value, features, qc, _ in measure(
+                        meta, tracker, parsed, None, cfg, reach_methods=method_map):
+                    rows.append({**{k: meta[k] for k in sensitivity.TRIAL_KEY},
+                                 "scenario": name, "family": family, "setting_value": value,
+                                 **features, **qc, "tracker_loaded": True})
+            path = comparison / "method_trials.csv"
+            sensitivity.fe02.display_levels(pd.DataFrame(rows)).to_csv(path, index=False)
+            import hashlib
+            from dataclasses import asdict
+            (comparison / "comparison_manifest.json").write_text(json.dumps({
+                "participant_partition": "MOD-09 train only", "development_participants": 26,
+                "sessions": 312, "reserved_tracker_reads": 0, "baseline_reproduced": True,
+                "other_measurements_unchanged": True, "settings": asdict(sensitivity.FINAL_SETTINGS),
+                "input_sha256": final_manifest["input_sha256"], "methods": method_map,
+                "output_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest()}
+            }))
+            bridge = tmp / "bridge"
+            opened.clear()
+            with patch.object(sensitivity.fe01, "load_tracker_table", side_effect=read) as load, \
+                    patch.object(sensitivity, "measure_trial", side_effect=measure), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sensitivity.run(trials, tmp, catalogue, holdout, bridge, bridge_comparison=comparison)
+                self.assertEqual(load.call_count, 312)
+            self.assertEqual(opened, {f"P{i:02d}" for i in range(1, 27)})
+            bridge_manifest = json.loads((bridge / "sensitivity_manifest.json").read_text())
+            self.assertEqual(bridge_manifest["reach_method"], "bridge_zero_20ms")
+            self.assertTrue(bridge_manifest["final_configuration_check"]["passed"])
+            self.assertEqual(len(pd.read_csv(bridge / "trial_sensitivity.csv")), 312*29)
+            self.assertEqual({f.name for f in bridge.glob("*.csv")}, {
+                "trial_sensitivity.csv", "paired_feature_sensitivity.csv", "event_qc_summary.csv"})
+            with self.assertRaisesRegex(ValueError, "selected configuration"):
+                plotter.training_trials(full, holdout, bridge / "sensitivity_manifest.json",
+                                        {**extraction_manifest, "reach_method": "raw"})
+
             bad = pd.read_csv(holdout)
             bad.loc[0, "split"] = "test"
             bad.to_csv(holdout, index=False)
@@ -212,3 +257,4 @@ class SensitivityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "26 unique"):
                     sensitivity.run(trials, tmp, catalogue, holdout, tmp/"bad")
                 load.assert_not_called()
+

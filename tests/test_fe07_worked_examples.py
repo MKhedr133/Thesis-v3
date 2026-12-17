@@ -79,14 +79,14 @@ class WorkedExamplesTests(unittest.TestCase):
             root = Path(tmp)
             with PdfPages(root / "all.pdf") as combined:
                 worked.render(trace, root / "P01", combined)
-                self.assertEqual(combined.get_pagecount(), 3)
+                self.assertEqual(combined.get_pagecount(), 4)
             expected = {name for name, _ in worked.FIGURES} | {"worked_example_all.pdf", "session_measurements.pdf"}
             self.assertEqual({p.name for p in (root / "P01").glob("*.pdf")}, expected)
             self.assertTrue(all(p.read_bytes().startswith(b"%PDF") for p in (root / "P01").glob("*.pdf")))
         fig = worked.timeline(trace)
         try:
             self.assertEqual(fig.axes[0].get_xlabel(), worked.TIME_LABEL)
-            self.assertEqual(len(fig.axes[0].get_yticklabels()), 4)
+            self.assertEqual(len(fig.axes[0].get_yticklabels()), 6)
         finally:
             worked.plt.close(fig)
         fig = worked.zoom(trace)
@@ -124,3 +124,4 @@ class WorkedExamplesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

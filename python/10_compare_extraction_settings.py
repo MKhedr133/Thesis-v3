@@ -346,8 +346,32 @@ def assert_same_trials(left, right, columns):
     )
 
 
+def checked_bridge_comparison(directory, input_hashes, dev):
+    """Use only the verified development FE-08 output, never reserved outcomes."""
+    directory = Path(directory)
+    manifest = json.loads((directory / "comparison_manifest.json").read_text(encoding="utf-8"))
+    path = directory / "method_trials.csv"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if (manifest.get("participant_partition") != "MOD-09 train only"
+            or manifest.get("development_participants") != 26
+            or manifest.get("sessions") != 312 or manifest.get("reserved_tracker_reads") != 0
+            or manifest.get("baseline_reproduced") is not True
+            or manifest.get("other_measurements_unchanged") is not True
+            or manifest.get("settings") != asdict(FINAL_SETTINGS)
+            or manifest.get("input_sha256") != input_hashes
+            or manifest.get("methods", {}).get("bridge_zero_20ms") != "bridge_zero_20ms"
+            or manifest.get("output_sha256", {}).get(path.name) != digest):
+        raise ValueError("FE-08 comparison does not match approved settings and frozen inputs.")
+    rows = pd.read_csv(path, float_precision="round_trip")
+    validate_sweep(rows, manifest["methods"], set(dev.participant_id))
+    base = rows.loc[rows.scenario.eq("baseline")]
+    candidate = rows.loc[rows.scenario.eq("bridge_zero_20ms")]
+    assert_same_trials(candidate, base, [*FEATURES[:-2], *EVENT_COLUMNS[:-2]])
+    return candidate, digest
+
+
 def run(performance, raw_root, correct_lists, split, output_dir, reach_reference=None,
-        *, finalize_from=None):
+        *, finalize_from=None, bridge_comparison=None):
     output_dir = Path(output_dir)
     if output_dir.exists():
         raise FileExistsError("Choose a new sensitivity output directory.")
@@ -359,6 +383,15 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
     input_hashes = {label: hashlib.sha256(Path(path).read_bytes()).hexdigest()
                     for label, path in inputs.items()}
     saved = previous = None
+    bridge_reference = bridge_digest = None
+    method = "raw"
+    if bridge_comparison is not None:
+        if finalize_from is not None or reach_reference is not None:
+            raise ValueError("Bridging requires a fresh unannotated development sweep.")
+        bridge_reference, bridge_digest = checked_bridge_comparison(bridge_comparison, input_hashes, dev)
+        method = "bridge_zero_20ms"
+        configs.append((FINAL_SCENARIO, "final_configuration", None,
+                        FINAL_SETTINGS, ("list_focus_s", "target_focus_s")))
     if finalize_from is not None:
         if reach_reference is not None:
             raise ValueError("Finalise the unannotated FE-04 sweep without a new reference file.")
@@ -401,7 +434,8 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
                                       for p, h, _, g, _ in labelled)
         else:
             for name, family, value, features, qc, errors in measure_trial(
-                    meta, tracker.table, catalogue, labelled, configs):
+                    meta, tracker.table, catalogue, labelled, configs,
+                    **({"reach_methods": {name: method for name, *_ in configs}} if bridge_reference is not None else {})):
                 qc["warning_codes"] = ";".join(sorted(
                     set(filter(None, qc["warning_codes"].split(";"))) |
                     {w.split(":", 1)[0] for w in tracker.warnings}
@@ -427,6 +461,18 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
         settings = {**previous["scenarios"], FINAL_SCENARIO: asdict(FINAL_SETTINGS)}
         validate_sweep(trial_rows, settings, set(dev.participant_id))
     combined = compare(trial_rows)
+    if bridge_reference is not None:
+        candidate = trial_rows.loc[trial_rows.scenario.eq(FINAL_SCENARIO)]
+        assert_same_trials(candidate, bridge_reference,
+                           [*FEATURES, *EVENT_COLUMNS, "tracker_loaded", "recorded_difficulty_code"])
+        counts = candidate.loc[:, list(EVENT_COLUMNS)].to_numpy(dtype=float)
+        check = {"fe08_bridge_reproduced": True,
+                 "all_candidate_trackers_loaded": bool(trial_rows.tracker_loaded.eq(True).all()),
+                 "event_counts_consistent": bool(np.isfinite(counts).all() and (counts >= 0).all()
+                     and candidate.valid_searches.le(candidate.qualifying_grabs).all()
+                     and candidate.valid_reaches.le(candidate.valid_searches).all()
+                     and candidate.valid_path_ratios.le(candidate.valid_reaches).all())}
+        check["passed"] = all(check.values())
     if saved is not None:
         final = combined.loc[combined.scenario.eq(FINAL_SCENARIO)]
         # A conservative technical gate, not a threshold optimisation or detector-accuracy test.
@@ -444,6 +490,10 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
                            and check["new_unavailable_measurements"] == 0)
     output_dir.mkdir(parents=True, exist_ok=False)
     trial_rows.to_csv(output_dir / "trial_sensitivity.csv", index=False)
+    if bridge_reference is not None:
+        combined.to_csv(output_dir / "paired_feature_sensitivity.csv", index=False)
+        trial_rows.groupby(["scenario", "condition_name"])[list(EVENT_COLUMNS)].sum(min_count=1).reset_index().to_csv(
+            output_dir / "event_qc_summary.csv", index=False)
     # Independent annotations, when supplied, are original audit evidence rather than a derived summary.
     if reference_rows:
         fe02.display_levels(pd.DataFrame(reference_rows)).to_csv(
@@ -456,6 +506,7 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
         "development_participants": 26, "trials": len(dev),
         "reserved_tracker_reads": 0,
         "threshold_selected": bool(check and check["passed"]),
+        "reach_method": method,
         "detector_validation": "manual onset comparison" if reference_rows else "not performed",
         "note": "List and target options filter complete Unity episodes independently. Zero means no minimum focus duration.",
         "search_and_reach_grab_scope": "all_valid_product_grabs",
@@ -466,7 +517,10 @@ def run(performance, raw_root, correct_lists, split, output_dir, reach_reference
         "code_sha256": {Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
                        for path in (__file__, fe01.__file__, fe02.__file__)},
     }
-    if check is not None:
+    if bridge_reference is not None:
+        manifest.update(fe08_method_trials_sha256=bridge_digest,
+                        selected_scenario=FINAL_SCENARIO, final_configuration_check=check)
+    elif check is not None:
         manifest.update(source_sweep={"trial_sensitivity_sha256": previous["trial_sensitivity_sha256"],
                                       "code_sha256": previous["code_sha256"]},
                         selected_scenario=FINAL_SCENARIO, final_configuration_check=check)
@@ -516,6 +570,8 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
     reference = settings["baseline"]
     all_grabs = manifest.get("search_and_reach_grab_scope") == "all_valid_product_grabs"
     scope = "FE-04 all-grab extraction" if all_grabs else "Historical FE-02 extraction"
+    if manifest.get("reach_method") == "bridge_zero_20ms":
+        scope += "; isolated 20 ms zero-speed bridging"
     colours = ("#0072B2", "#9C4500", "#007454")
     baseline = trial_rows.loc[trial_rows.scenario.eq("baseline"), [*TRIAL_KEY, *FEATURES]]
     paired = trial_rows.merge(baseline, on=TRIAL_KEY, suffixes=("", "_baseline"), validate="many_to_one")
@@ -664,6 +720,7 @@ def render_threshold_figures(trial_rows, summary, manifest, output_dir):
     (output_dir / "captions.md").write_text("\n".join(notes)+"\n", encoding="utf-8")
     (output_dir / "plot_manifest.json").write_text(json.dumps({
         "extraction_scope": scope,
+        "reach_method": manifest.get("reach_method", "raw"),
         "split_sha256": manifest["input_sha256"]["split"],
         "trial_sensitivity_sha256": manifest.get("trial_sensitivity_sha256"),
         "plot_code_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -683,10 +740,11 @@ def main(argv=None):
                         help="Replot a saved development sweep; requires the original --holdout-split.")
     parser.add_argument("--finalize-from", type=Path, metavar="FE04_SWEEP_DIR",
                         help="Reuse the 28 saved scenarios; verify reference and approved combined focus settings.")
+    parser.add_argument("--bridge-comparison", type=Path, help="FE-08 comparison directory; rerun all scenarios with approved bridging.")
     a = parser.parse_args(argv)
     arguments = [getattr(a, flag.replace("-", "_")) for flag in extraction_flags]
     if a.figures_from is not None:
-        if any(arguments[:3]) or a.reach_reference is not None or a.holdout_split is None or a.finalize_from is not None:
+        if any(arguments[:3]) or a.reach_reference is not None or a.holdout_split is None or a.finalize_from is not None or a.bridge_comparison is not None:
             parser.error("--figures-from requires --holdout-split and no tracker inputs.")
         trial_rows, manifest = checked_saved_sweep(a.figures_from, a.holdout_split)
         render_threshold_figures(trial_rows, compare(trial_rows), manifest, a.output_dir)
@@ -695,8 +753,9 @@ def main(argv=None):
     missing = ["--"+flag for flag, value in zip(extraction_flags, arguments) if value is None]
     if missing:
         parser.error("extraction requires " + ", ".join(missing))
-    run(*arguments, a.output_dir, a.reach_reference, finalize_from=a.finalize_from)
+    run(*arguments, a.output_dir, a.reach_reference, finalize_from=a.finalize_from, bridge_comparison=a.bridge_comparison)
 
 
 if __name__ == "__main__":
     main()
+

@@ -102,6 +102,18 @@ class AllGrabTests(unittest.TestCase):
                             sensitivity.measure_trial(meta, tracker, catalogue_obj)}
             for feature, value in alternatives["list_focus_s=0.1"].items():
                 np.testing.assert_allclose(value, final[feature], equal_nan=True)
+            bridged = root / "bridged"
+            extractor.run_extraction(performance, raw, catalogue, bridged,
+                                     all_grabs=True, settings=selected, reach_method="bridge_zero_20ms")
+            bridge_values = pd.read_csv(bridged / "trial_features.csv").iloc[0]
+            configs = [("approved", "test", None, selected, ())]
+            _, _, _, expected, _, _ = next(sensitivity.measure_trial(
+                meta, tracker, catalogue_obj, configurations=configs,
+                reach_methods={"approved": "bridge_zero_20ms"}))
+            for feature, value in expected.items():
+                np.testing.assert_allclose(value, bridge_values[feature], equal_nan=True)
+            self.assertEqual(json.loads((bridged / "feature_extraction_manifest.json").read_text())["reach_method"],
+                             "bridge_zero_20ms")
             selected_manifest = json.loads((configured / "feature_extraction_manifest.json").read_text())
             self.assertEqual(selected_manifest["extraction_settings"]["list_focus_s"], .1)
             self.assertEqual(len(pd.read_csv(configured / "shopping_list_visits.csv")), 1)
@@ -234,3 +246,4 @@ class AllGrabTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
