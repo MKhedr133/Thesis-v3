@@ -58,19 +58,18 @@ class WorkedExamplesTests(unittest.TestCase):
             self.assertTrue((root / "example.pdf").read_bytes().startswith(b"%PDF"))
         fig = worked.overview(trace)
         try:
-            self.assertEqual(len(fig.axes), 3)
+            self.assertEqual(len(fig.axes), 4)
             self.assertFalse(fig.texts)
-            self.assertFalse(any(ax.tables for ax in fig.axes))
-            self.assertEqual(fig.axes[0].get_xlabel(), "Time (s)")
-            left, right = (ax.get_subplotspec() for ax in fig.axes[1:])
-            self.assertEqual(left.rowspan, right.rowspan)
-            self.assertNotEqual(left.colspan, right.colspan)
+            self.assertEqual(len(fig.axes[3].tables), 1)
+            self.assertEqual(fig.axes[0].get_xlabel(), "Trial time (s)")
+            self.assertEqual([ax.get_subplotspec().rowspan.start for ax in fig.axes], [0, 1, 2, 3])
         finally:
             worked.plt.close(fig)
         fig = worked.detail(trace)
         try:
             self.assertEqual(len(fig.axes), 4)
-            self.assertFalse(fig.texts)
+            self.assertTrue({"Search start", "Product focus", "Reach onset", "Grab start"} <=
+                            {t.get_text() for t in fig.axes[0].texts})
             self.assertEqual(fig.axes[2].get_xlabel(), "Time (s)")
         finally:
             worked.plt.close(fig)
