@@ -223,7 +223,8 @@ def overview(trace):
                label=f'Median: {trial[extractor.PACE]:.2f} s')
     ax.set(xlabel="Consecutive grab interval", ylabel="Duration (s)", ylim=(0, None))
     ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=12))
-    ax.legend(frameon=False, fontsize=8, loc="upper right")
+    ax.legend(frameon=False, fontsize=8, loc="lower right",
+              bbox_to_anchor=(1, 1.01), borderaxespad=0)
     panel(ax, "(b) Grab intervals")
     ax = axes[2]
     ax.bar(np.arange(1, len(v)+1), v.list_visit_duration_seconds,
@@ -233,7 +234,8 @@ def overview(trace):
     ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=12))
     ax.legend(handles=[Patch(color="#9CA3AF", label="Initial visit"),
                        Patch(color=COLOURS["List focus"], label="Rechecks")],
-              fontsize=8, frameon=False, ncol=2, loc="upper right")
+              fontsize=8, frameon=False, ncol=2, loc="lower right",
+              bbox_to_anchor=(1, 1.01), borderaxespad=0)
     panel(ax, "(c) List visits")
     return fig
 
@@ -279,7 +281,8 @@ def detail(trace):
     speed.axhline(d["speed_threshold_m_s"], color="#B87516", ls="--", lw=.9, label="Speed threshold")
     speed.axvspan(e["reach_start"], end, color=COLOURS["Reach"], alpha=.10)
     speed.set(ylabel="Speed (m/s)", xlabel="Time (s)", ylim=(0, None))
-    speed.legend(frameon=False, fontsize=8, loc="upper right")
+    speed.legend(frameon=False, fontsize=8, loc="lower right",
+                 bbox_to_anchor=(1, 1.01), borderaxespad=0)
     panel(speed, "(c) Controller speed")
     for ax in (focus, head, speed):
         for key, colour, style, _ in boundaries:
