@@ -206,6 +206,8 @@ def number_events(ax, times, y, duration, *, selected=None, colour="#333333"):
     """Label chronological events where space permits, never shift event positions."""
     last = -np.inf
     for i, t in enumerate(times, 1):
+        if selected is not None and i != selected and abs(t-times[selected-1]) < .037*duration:
+            continue
         if i == selected or (t-last >= .037*duration and t <= .99*duration):
             ax.text(t, y, str(i), ha="center", va="center", fontsize=7, color=colour)
             last = t
@@ -278,13 +280,11 @@ def zoom(trace):
     ax.tick_params(axis="y", length=0)
     ax.spines["left"].set_visible(False)
     guides(ax, e, ("search_start", "first_target_focus", "reach_start", "grab_start"))
-    # Compact two-row key for a standalone figure. Abbreviated labels retain exact event meaning.
+    # Use a compact focus-category key; label event boundaries directly.
     patches = [Patch(color=COLOURS[k], label=l) for k,l in
                [("Other focus", "Other focus"), ("Non-task focus", "Non-task focus"),
                 ("Target-labelled focus", "Target-labelled focus"), ("List focus", "List focus")]]
-    lines, labels = ax.get_legend_handles_labels()
-    ax.legend(handles=patches+lines, labels=[p.get_label() for p in patches]+labels,
-              frameon=False, ncol=4, fontsize=7.6, loc="lower center",
+    ax.legend(handles=patches, frameon=False, ncol=4, fontsize=8, loc="lower center",
               bbox_to_anchor=(.5, 1.015), borderaxespad=0, columnspacing=.9)
     # Different linestyles for non-grab boundaries are redundant when coincident;
     # small, direct labels connect the guides to their actual event coordinates.
@@ -407,6 +407,12 @@ def render(trace, directory, combined):
             fig = draw(trace)
             try:
                 fig.savefig(directory / filename, bbox_inches="tight", pad_inches=.08)
+                trial = trace["trial"]
+                # Identify the example in the combined archive only; leave standalone
+                # report figures free of participant headers and internal file titles.
+                fig.text(.01, -.045, f'{trial["participant_id"]} | {trial["condition_name"]} | '
+                         f'Difficulty level {trial["difficulty_level"]} | {filename[:-4].replace("_", " ")}',
+                         fontsize=8, color="#555555", ha="left", va="top")
                 combined.savefig(fig, bbox_inches="tight", pad_inches=.08)
             finally:
                 plt.close(fig)
