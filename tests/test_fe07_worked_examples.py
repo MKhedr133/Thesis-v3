@@ -25,7 +25,7 @@ class WorkedExamplesTests(unittest.TestCase):
         grabs.loc[1, "reach_path_ratio"] = np.nan
         self.assertEqual(worked.eligible_grabs(grabs, visits, .6), [2])
 
-    def test_render_two_pages_and_preserve_unavailable(self):
+    def test_render_separate_figures_and_preserve_unavailable(self):
         trial = {key: 1. for key in worked.extractor.FEATURE_ORDER}
         trial.update(participant_id="P01", condition_name="Visual", difficulty_level=2)
         trial[worked.extractor.PACE] = 3.
@@ -53,24 +53,31 @@ class WorkedExamplesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with PdfPages(root / "all.pdf") as combined:
-                worked.render(trace, root / "example.pdf", combined)
-                self.assertEqual(combined.get_pagecount(), 2)
-            self.assertTrue((root / "example.pdf").read_bytes().startswith(b"%PDF"))
-        fig = worked.overview(trace)
+                worked.render(trace, root / "P01", combined)
+                self.assertEqual(combined.get_pagecount(), 7)
+            expected = {name for name, _ in worked.FIGURES}
+            self.assertEqual({p.name for p in (root / "P01").glob("*.pdf")}, expected)
+            self.assertTrue(all(p.read_bytes().startswith(b"%PDF") for p in (root / "P01").glob("*.pdf")))
+        fig = worked.timeline(trace)
         try:
-            self.assertEqual(len(fig.axes), 4)
-            self.assertFalse(fig.texts)
-            self.assertEqual(len(fig.axes[3].tables), 1)
-            self.assertEqual(fig.axes[0].get_xlabel(), "Trial time (s)")
-            self.assertEqual([ax.get_subplotspec().rowspan.start for ax in fig.axes], [0, 1, 2, 3])
+            self.assertEqual(fig.axes[0].get_xlabel(), worked.TIME_LABEL)
+            self.assertEqual(len(fig.axes[0].get_yticklabels()), 4)
         finally:
             worked.plt.close(fig)
-        fig = worked.detail(trace)
+        figs = [draw(trace) for draw in (worked.zoom, worked.head_rotation, worked.controller_speed)]
         try:
-            self.assertEqual(len(fig.axes), 4)
+            self.assertTrue(all(fig.axes[0].get_xlabel() == worked.TIME_LABEL for fig in figs))
+            self.assertTrue(all(fig.axes[0].get_xlim() == figs[0].axes[0].get_xlim() for fig in figs))
             self.assertTrue({"Search start", "Product focus", "Reach onset", "Grab start"} <=
-                            {t.get_text() for t in fig.axes[0].texts})
-            self.assertEqual(fig.axes[2].get_xlabel(), "Time (s)")
+                            {t.get_text() for t in figs[0].axes[0].texts})
+            self.assertAlmostEqual(figs[1].axes[0].lines[0].get_xdata()[0], 4.)
+        finally:
+            for fig in figs:
+                worked.plt.close(fig)
+        fig = worked.trial_summary(trace)
+        try:
+            self.assertEqual(len(fig.axes[0].tables), 1)
+            self.assertEqual(len(fig.axes[0].tables[0].get_celld()), 33)
         finally:
             worked.plt.close(fig)
         self.assertEqual(worked.finite_number(None), "Unavailable")
