@@ -245,7 +245,7 @@ def overview(trace):
     table = [[label, finite_number(trial[key]), unit]
              for key, label, unit, *_ in descriptive.FEATURES]
     tab = ax.table(cellText=table, colLabels=["Measurement", "Value", "Unit"],
-                   cellLoc="left", colLoc="left", colWidths=[.74, .13, .13], bbox=[0, 0, 1, .97])
+                   cellLoc="left", colLoc="left", colWidths=[.70, .13, .17], bbox=[0, 0, 1, .97])
     tab.auto_set_font_size(False)
     tab.set_fontsize(8)
     for (r, c), cell in tab.get_celld().items():
@@ -280,11 +280,11 @@ def detail(trace):
     e = d["events"]
     end = e["grab_start"]
     fig = plt.figure(figsize=(7.1, 8.0))
-    fig.subplots_adjust(left=.15, right=.96, top=.86, bottom=.08, hspace=.65)
-    grid = fig.add_gridspec(4, 1, height_ratios=(1, 1, 1.15, 2.1))
-    focus = fig.add_subplot(grid[0])
-    head = fig.add_subplot(grid[1], sharex=focus)
-    speed = fig.add_subplot(grid[2], sharex=focus)
+    fig.subplots_adjust(left=.15, right=.96, top=.82, bottom=.08, hspace=.65)
+    grid = fig.add_gridspec(4, 2, height_ratios=(1, 1, 1.15, 2.1), width_ratios=(1.6, 1))
+    focus = fig.add_subplot(grid[0, :])
+    head = fig.add_subplot(grid[1, :], sharex=focus)
+    speed = fig.add_subplot(grid[2, :], sharex=focus)
     for a, b, category in d["focus"]:
         focus.broken_barh([(a, b-a)], (1.76, .48), facecolors=COLOURS[category])
     for y, a, b, category, label in [
@@ -319,8 +319,9 @@ def detail(trace):
     speed.axhline(d["speed_threshold_m_s"], color="#B87516", ls="--", lw=.9,
                   label="Effective speed threshold")
     speed.set(ylabel="Speed (m/s)", xlabel="Time (s)", ylim=(0, None))
-    speed.legend(frameon=False, fontsize=8, loc="upper right")
     panel(speed, "C. Controller speed and reach detection")
+    speed.set_title("C. Controller speed and reach detection", loc="left", fontsize=10, weight="bold", pad=18)
+    speed.legend(frameon=False, fontsize=8, loc="lower right", bbox_to_anchor=(1, 1.0), borderaxespad=0)
     for ax in (focus, head, speed):
         for t, _ in boundaries:
             ax.axvline(t, color="#7B8189", ls=(0, (3, 3)), lw=.65, alpha=.65)
@@ -328,7 +329,7 @@ def detail(trace):
     for ax in (focus, head):
         ax.tick_params(axis="x", bottom=False, labelbottom=False)
 
-    geom = fig.add_subplot(grid[3], projection="3d")
+    geom = fig.add_subplot(grid[3, 0], projection="3d")
     xyz = np.asarray(d["reach_path_xyz_m"], dtype=float)
     xyz = xyz - xyz[0]
     geom.plot(*xyz.T, color=COLOURS["Reach"], lw=2, label="Controller path")
@@ -347,8 +348,10 @@ def detail(trace):
     geom.xaxis.set_major_locator(MaxNLocator(4))
     geom.yaxis.set_major_locator(MaxNLocator(4))
     geom.zaxis.set_major_locator(MaxNLocator(4))
-    geom.set_title("D. Reach trajectory", loc="left", fontsize=10, weight="bold", pad=4)
-    geom.legend(frameon=False, fontsize=8, loc="center left", bbox_to_anchor=(1.02,.5))
+    fig.text(.15, grid[3, :].get_position(fig).y1+.012, "D. Reach trajectory", fontsize=10, weight="bold")
+    handles, labels = geom.get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=8, loc="center left",
+               bbox_to_anchor=(.72, .205))
     return fig
 
 
