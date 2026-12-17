@@ -25,11 +25,36 @@ class WorkedExamplesTests(unittest.TestCase):
         grabs.loc[1, "reach_path_ratio"] = np.nan
         self.assertEqual(worked.eligible_grabs(grabs, visits, .6), [2])
 
+    def test_display_categories_and_active_period(self):
+        catalogue = worked.core.ProductCatalog({(0, "EN"): ("apple",)})
+        def episode(name, tag):
+            return worked.core.FocusEpisode(name, name, tag, tag, 0., 1., 1.)
+        for name, tag, expected in [
+            ("apple", "mainshelf", "Products"), ("first shelf", "mainshelf", "Shelves"),
+            ("cube", "mainshelf", "Other / unclassified"), ("shopping_basket", "cart", "Shopping cart"),
+            ("samsung_tab", "tablet", "Shopping list"), ("bodum", "mainshelf", "Non-task objects"),
+            ("unlisted product", "mainshelf", "Products"),
+        ]:
+            self.assertEqual(worked.display_focus_category(episode(name, tag), catalogue, {"unlisted product"}), expected)
+        class Cache:
+            def __init__(self, end):
+                self.times = np.arange(0., end+.01, .02)
+            def time_seconds(self):
+                return self.times
+            def blackout_values(self):
+                return np.zeros(len(self.times), dtype=bool)
+        self.assertTrue(worked.active_recording(Cache(90.))["nominal_90s_verified"])
+        window = worked.active_recording(Cache(103.22))
+        self.assertFalse(window["nominal_90s_verified"])
+        np.testing.assert_allclose(window["bounds_seconds"], [0.,103.22])
+
     def test_render_separate_figures_and_preserve_unavailable(self):
         trial = {key: 1. for key in worked.extractor.FEATURE_ORDER}
         trial.update(participant_id="P01", condition_name="Visual", difficulty_level=2)
         trial[worked.extractor.PACE] = 3.
-        trace = {"trial": trial, "grab_number": 2, "recording_bounds_seconds": [0., 8.],
+        trace = {"trial": trial, "grab_number": 2, "recording_bounds_seconds": [0., 90.],
+                 "session_window": {"bounds_seconds": [0., 90.], "nominal_90s_verified": True},
+                 "session_focus": [[3.5, 4., "Shopping list", "tablet"], [4., 4.5, "Shelves", "first shelf"], [4.5, 6., "Products", "apple"]],
                  "grabs": [{"grab_start_seconds": 3., "grab_release_seconds": 3.4,
                             "search_start_seconds": 1., "first_target_focus_seconds": 2.,
                             "reach_start_seconds": 2.4},
@@ -40,7 +65,7 @@ class WorkedExamplesTests(unittest.TestCase):
                              "list_visit_duration_seconds": .8, "is_initial_view": True},
                             {"list_visit_start_seconds": 3.5, "list_visit_end_seconds": 4.,
                              "list_visit_duration_seconds": .5, "is_initial_view": False}],
-                 "detail": {"hand": "right", "time_origin_seconds": 3.,
+                 "detail": {"target_product": "apple", "hand": "right", "time_origin_seconds": 3.,
                             "events": {"search_start": 1., "first_target_focus": 1.5,
                                        "reach_start": 2., "grab_start": 3.},
                             "focus": [[.5, 1., "List focus"], [1., 1.5, "Other focus"],
@@ -54,8 +79,8 @@ class WorkedExamplesTests(unittest.TestCase):
             root = Path(tmp)
             with PdfPages(root / "all.pdf") as combined:
                 worked.render(trace, root / "P01", combined)
-                self.assertEqual(combined.get_pagecount(), 8)
-            expected = {name for name, _ in worked.FIGURES} | {"worked_example_all.pdf"}
+                self.assertEqual(combined.get_pagecount(), 3)
+            expected = {name for name, _ in worked.FIGURES} | {"worked_example_all.pdf", "session_measurements.pdf"}
             self.assertEqual({p.name for p in (root / "P01").glob("*.pdf")}, expected)
             self.assertTrue(all(p.read_bytes().startswith(b"%PDF") for p in (root / "P01").glob("*.pdf")))
         fig = worked.timeline(trace)
@@ -64,16 +89,19 @@ class WorkedExamplesTests(unittest.TestCase):
             self.assertEqual(len(fig.axes[0].get_yticklabels()), 4)
         finally:
             worked.plt.close(fig)
-        figs = [draw(trace) for draw in (worked.zoom, worked.head_rotation, worked.controller_speed)]
+        fig = worked.zoom(trace)
         try:
-            self.assertTrue(all(fig.axes[0].get_xlabel() == worked.TIME_LABEL for fig in figs))
-            self.assertTrue(all(fig.axes[0].get_xlim() == figs[0].axes[0].get_xlim() for fig in figs))
-            self.assertTrue({"Start of search", "Product focus", "Start of reaching", "Product grab"} <=
-                            {t.get_text() for t in figs[0].axes[0].texts})
-            self.assertAlmostEqual(figs[1].axes[0].lines[0].get_xdata()[0], 4.)
+            self.assertEqual(len(fig.axes), 2)
+            ax, speed = fig.axes
+            self.assertEqual(speed.get_xlabel(), worked.TIME_LABEL)
+            self.assertEqual(ax.get_xlim(), speed.get_xlim())
+            self.assertFalse(any(isinstance(t, worked.matplotlib.text.Annotation) for t in ax.texts))
+            self.assertEqual(speed.get_ylabel(), "Controller speed (m/s)")
+            self.assertEqual(len(ax.get_yticklabels()), 4)
+            self.assertEqual({t.get_text() for t in speed.get_legend().texts},
+                             {v[0] for v in worked.EVENT_STYLES.values()} | {"Speed threshold"})
         finally:
-            for fig in figs:
-                worked.plt.close(fig)
+            worked.plt.close(fig)
         fig = worked.controller_path(trace)
         try:
             ax = fig.axes[0]
