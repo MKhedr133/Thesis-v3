@@ -356,7 +356,7 @@ def controller_speed(trace):
                alpha=.10, label="Reaching for a product")
     times = s[:, 0]+offset
     before = times < e["search_start"]
-    ax.plot(times, np.where(before, s[:, 1], np.nan), color="#9CA3AF", lw=1.1,
+    ax.plot(times, s[:, 1], color="#9CA3AF", lw=1.1,
             label="Movement before search")
     ax.plot(times, np.where(~before, s[:, 1], np.nan), color=COLOURS["Reach"], lw=1.1,
             label="Movement during detection window")
@@ -381,7 +381,10 @@ def controller_path(trace):
     key.set_axis_off()
     ax.plot(*xyz.T, color=COLOURS["Reach"], lw=2, label="Controller path")
     ax.plot(*xyz[[0, -1]].T, color="#222222", ls="--", lw=1.25, label="Straight-line distance")
-    ax.scatter(*xyz[[0, -1]].T, color=COLOURS["Reach"], s=22, marker="o", depthshade=False)
+    ax.scatter(*xyz[0], facecolors="white", edgecolors=COLOURS["Reach"],
+               s=34, marker="o", linewidths=1.3, depthshade=False, label="Start of reaching")
+    ax.scatter(*xyz[-1], color=COLOURS["Reach"], s=28, marker="o",
+               depthshade=False, label="Product grab")
     span = max(float(np.ptp(xyz, axis=0).max()), .01)
     for setter, component in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), xyz.T):
         middle = (component.max()+component.min())/2
@@ -394,10 +397,7 @@ def controller_path(trace):
         axis.set_major_locator(MaxNLocator(4))
         axis.pane.fill = False
         axis.pane.set_edgecolor("#E5E7EB")
-    # Keep endpoint labels outside the data line as far as the actual
-    # geometry permits; their anchor remains the recorded endpoint.
-    ax.text(*xyz[0], "  Start of reaching", fontsize=8, ha="left")
-    ax.text(*xyz[-1], "  Product grab", fontsize=8, ha="left")
+    # Endpoint marker labels in the key avoid overlap with metric axes.
     handles, labels = ax.get_legend_handles_labels()
     key.legend(handles, labels, frameon=False, loc="center left", fontsize=9)
     return fig
