@@ -1,0 +1,63 @@
+"""Focused synthetic tests for the worked-example renderer and selection."""
+import importlib
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+import pandas as pd
+from matplotlib.backends.backend_pdf import PdfPages
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+worked = importlib.import_module("12_plot_worked_examples")
+
+
+class WorkedExamplesTests(unittest.TestCase):
+    def test_candidate_order_and_no_previous_grab(self):
+        grabs = pd.DataFrame({
+            "grab_start_seconds": [3., 6., 9.], "hand": ["left", "right", "right"],
+            "search_start_seconds": [1., 4., 7.], "first_target_focus_seconds": [2., 4.5, 8.5],
+            "reach_start_seconds": [2., 5., 8.], "reach_path_ratio": [1.1, 1.1, 1.1]})
+        visits = pd.DataFrame({"list_visit_end_seconds": [1., 4., 7.]})
+        self.assertEqual(worked.eligible_grabs(grabs, visits, .6), [1, 2])
+        self.assertEqual(worked.eligible_grabs(grabs, visits.iloc[:1], .6), [])
+        grabs.loc[1, "reach_path_ratio"] = np.nan
+        self.assertEqual(worked.eligible_grabs(grabs, visits, .6), [2])
+
+    def test_render_two_pages_and_preserve_unavailable(self):
+        trial = {key: 1. for key in worked.extractor.FEATURE_ORDER}
+        trial.update(participant_id="P01", condition_name="Visual", difficulty_level=2)
+        trial[worked.extractor.PACE] = 3.
+        trace = {"trial": trial, "grab_number": 2, "recording_bounds_seconds": [0., 8.],
+                 "grabs": [{"grab_start_seconds": 3., "grab_release_seconds": 3.4,
+                            "search_start_seconds": 1., "first_target_focus_seconds": 2.,
+                            "reach_start_seconds": 2.4},
+                           {"grab_start_seconds": 6., "grab_release_seconds": 6.4,
+                            "search_start_seconds": 4., "first_target_focus_seconds": 4.5,
+                            "reach_start_seconds": 5.}],
+                 "visits": [{"list_visit_start_seconds": .2, "list_visit_end_seconds": 1.,
+                             "list_visit_duration_seconds": .8, "is_initial_view": True},
+                            {"list_visit_start_seconds": 3.5, "list_visit_end_seconds": 4.,
+                             "list_visit_duration_seconds": .5, "is_initial_view": False}],
+                 "detail": {"hand": "right", "time_origin_seconds": 3.,
+                            "events": {"search_start": 1., "first_target_focus": 1.5,
+                                       "reach_start": 2., "grab_start": 3.},
+                            "focus": [[.5, 1., "List focus"], [1., 1.5, "Other focus"],
+                                      [1.5, 3., "Target-labelled focus"]],
+                            "head_rotation": [[1., 0.], [1.5, 10.]],
+                            "hand_speed": [[0., 0.], [2., .1], [2.5, .5], [3., .1]],
+                            "speed_threshold_m_s": .05, "reach_path_xyz_m": [[0., 0., 0.], [.1, .1, 0.], [.2, 0., 0.]],
+                            "non_task_seconds": 0., "head_rotation_degrees": 10.,
+                            "path_length_m": .2828, "endpoint_distance_m": .2, "reach_path_ratio": 1.414}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with PdfPages(root / "all.pdf") as combined:
+                worked.render(trace, root / "example.pdf", combined)
+                self.assertEqual(combined.get_pagecount(), 2)
+            self.assertTrue((root / "example.pdf").read_bytes().startswith(b"%PDF"))
+        self.assertEqual(worked.finite_number(None), "Unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()
