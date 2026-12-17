@@ -62,6 +62,9 @@ class WorkedExamplesTests(unittest.TestCase):
             self.assertFalse(fig.texts)
             self.assertFalse(any(ax.tables for ax in fig.axes))
             self.assertEqual(fig.axes[0].get_xlabel(), "Time (s)")
+            left, right = (ax.get_subplotspec() for ax in fig.axes[1:])
+            self.assertEqual(left.rowspan, right.rowspan)
+            self.assertNotEqual(left.colspan, right.colspan)
         finally:
             worked.plt.close(fig)
         fig = worked.detail(trace)

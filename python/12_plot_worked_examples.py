@@ -192,9 +192,9 @@ def panel(ax, title):
 def overview(trace):
     trial, g, v = trace["trial"], pd.DataFrame(trace["grabs"]), pd.DataFrame(trace["visits"])
     origin, finish = trace["recording_bounds_seconds"]
-    fig, axes = plt.subplots(3, 1, figsize=(7.1, 4.9), layout="constrained",
-                             gridspec_kw={"height_ratios": [1.35, 1, 1]})
-    ax = axes[0]
+    fig = plt.figure(figsize=(7.1, 3.65), layout="constrained")
+    grid = fig.add_gridspec(2, 2, height_ratios=(1.12, 1))
+    ax = fig.add_subplot(grid[0, :])
     rows = [("List focus", v.list_visit_start_seconds, v.list_visit_end_seconds),
             ("Search", g.search_start_seconds, g.first_target_focus_seconds),
             ("Reach", g.reach_start_seconds, g.grab_start_seconds)]
@@ -216,26 +216,28 @@ def overview(trace):
     ax.set_axisbelow(True)
     ax.spines["left"].set_visible(False)
     ax.set_title("(a) Shopping activity", loc="left", fontsize=9, pad=5)
-    ax = axes[1]
+    ax = fig.add_subplot(grid[1, 0])
     intervals = np.diff(g.grab_start_seconds)
     ax.bar(np.arange(1, len(intervals)+1), intervals, color=COLOURS["Search"], width=.63)
     ax.axhline(trial[extractor.PACE], color="#333333", lw=.9, ls="--",
                label=f'Median: {trial[extractor.PACE]:.2f} s')
     ax.set(xlabel="Consecutive grab interval", ylabel="Duration (s)", ylim=(0, None))
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=12))
-    ax.legend(frameon=False, fontsize=8, loc="lower right",
-              bbox_to_anchor=(1, 1.01), borderaxespad=0)
+    ax.set_xlim(.5, len(intervals)+.5)
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=6))
+    ax.legend(frameon=False, fontsize=8, loc="upper right")
+    ax.margins(y=.35)
     panel(ax, "(b) Grab intervals")
-    ax = axes[2]
+    ax = fig.add_subplot(grid[1, 1])
     ax.bar(np.arange(1, len(v)+1), v.list_visit_duration_seconds,
            color=["#9CA3AF" if initial else COLOURS["List focus"] for initial in v.is_initial_view],
            width=.63)
     ax.set(xlabel="Shopping list visit", ylabel="Duration (s)", ylim=(0, None))
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=12))
+    ax.set_xlim(.5, len(v)+.5)
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=6))
     ax.legend(handles=[Patch(color="#9CA3AF", label="Initial visit"),
                        Patch(color=COLOURS["List focus"], label="Rechecks")],
-              fontsize=8, frameon=False, ncol=2, loc="lower right",
-              bbox_to_anchor=(1, 1.01), borderaxespad=0)
+              fontsize=8, frameon=False, ncol=2, loc="upper right")
+    ax.margins(y=.35)
     panel(ax, "(c) List visits")
     return fig
 
@@ -244,12 +246,12 @@ def detail(trace):
     d = trace["detail"]
     e = d["events"]
     end = e["grab_start"]
-    fig = plt.figure(figsize=(7.1, 6.7))
-    fig.subplots_adjust(left=.15, right=.98, top=.86, bottom=.08, hspace=.45)
-    grid = fig.add_gridspec(4, 1, height_ratios=(.8, 1, 1.15, 2))
-    focus = fig.add_subplot(grid[0])
-    head = fig.add_subplot(grid[1], sharex=focus)
-    speed = fig.add_subplot(grid[2], sharex=focus)
+    fig = plt.figure(figsize=(7.1, 6.6))
+    fig.subplots_adjust(left=.14, right=.97, top=.87, bottom=.09, hspace=.55)
+    grid = fig.add_gridspec(4, 2, height_ratios=(.8, 1, 1.15, 2.15), width_ratios=(1.6, 1))
+    focus = fig.add_subplot(grid[0, :])
+    head = fig.add_subplot(grid[1, :], sharex=focus)
+    speed = fig.add_subplot(grid[2, :], sharex=focus)
     for a, b, category in d["focus"]:
         focus.broken_barh([(a, b-a)], (1.78, .44), facecolors=COLOURS[category])
     for y, a, b, category in [(1, e["search_start"], e["first_target_focus"], "Search"),
@@ -290,7 +292,7 @@ def detail(trace):
         ax.set_xlim(-.02*end, 1.02*end)
     for ax in (focus, head):
         ax.tick_params(labelbottom=False)
-    geom = fig.add_subplot(grid[3], projection="3d")
+    geom = fig.add_subplot(grid[3, 0], projection="3d")
     xyz = np.asarray(d["reach_path_xyz_m"], dtype=float)
     xyz = xyz - xyz[0]
     geom.plot(*xyz.T, color=COLOURS["Reach"], lw=1.7, label="Controller path")
@@ -308,7 +310,9 @@ def detail(trace):
     geom.yaxis.set_major_locator(MaxNLocator(4))
     geom.zaxis.set_major_locator(MaxNLocator(4))
     geom.set_title("(d) Reach trajectory", loc="left", fontsize=9, pad=2)
-    geom.legend(frameon=False, fontsize=8, loc="center left", bbox_to_anchor=(1.03,.5))
+    handles, labels = geom.get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=8, loc="center left",
+               bbox_to_anchor=(.72, .205))
     return fig
 
 
@@ -323,7 +327,7 @@ def render(trace, individual, combined):
                 plt.close(fig)
 
 
-def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, output):
+def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, output, *, participant=None):
     if output.exists():
         raise FileExistsError("Choose a new worked-example directory.")
     data, source_hash, manifest = descriptive.load_trials(measurements / "trial_features.csv")
@@ -346,7 +350,11 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
     visits = pd.read_csv(visit_path, float_precision="round_trip")
     if len(grabs) != manifest["grab_count"]:
         raise ValueError("Saved grab count differs from the extraction manifest.")
-    output.mkdir()
+    if participant is not None:
+        if participant not in set(train.participant_id):
+            raise ValueError("A single-participant design preview must use a development participant ID.")
+        data = data.loc[data.participant_id.eq(participant)]
+    output.mkdir(parents=True)
     (output / "traces").mkdir()
     summaries = []
     notes = ["# Worked examples", "", "One deterministic illustration per participant. "
@@ -421,7 +429,7 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
         "grab_audit_sha256": digest(grab_path), "list_audit_sha256": digest(visit_path),
         "extraction_settings": manifest["extraction_settings"], "extraction_code_sha256": manifest["code_sha256"],
         "plot_code_sha256": digest(__file__), "selection": "Visual first; level nearest 2; nearest median search among eligible grabs",
-        "examples": summaries}, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+        "preview_participant": participant, "examples": summaries}, indent=2, allow_nan=False)+"\n", encoding="utf-8")
     print(f'Generated {sum(r["status"] == "Available" for r in summaries)}/{len(summaries)} worked examples.')
 
 
@@ -429,8 +437,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("measurements", "sensitivity-dir", "holdout-split", "raw-root", "correct-lists", "output-dir"):
         parser.add_argument("--"+name, type=Path, required=True)
+    parser.add_argument("--participant", help="Render one development participant for design review (e.g. P01).")
     a = parser.parse_args()
-    run(a.measurements, a.sensitivity_dir, a.holdout_split, a.raw_root, a.correct_lists, a.output_dir)
+    run(a.measurements, a.sensitivity_dir, a.holdout_split, a.raw_root, a.correct_lists, a.output_dir,
+        participant=a.participant)
 
 
 if __name__ == "__main__":
