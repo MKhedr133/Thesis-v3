@@ -65,6 +65,31 @@ class SensitivityTests(unittest.TestCase):
         self.assertEqual(signed.to_dict(), {"A": 0., "B": 1.})
         self.assertEqual(absolute.to_dict(), {"A": 4., "B": 1.})
 
+    def test_trial_comparison_accepts_csv_integer_dtype_but_rejects_changes(self):
+        frame = pd.DataFrame({
+            "participant_id": ["P01", "P02"], "session_id": ["S001", "S001"],
+            "source_tracker_csv_filename": ["T001.csv", "T001.csv"],
+            "condition_name": ["Visual", "Visual"],
+            "difficulty_level": pd.Series([0, 1], dtype="Int64"),
+            "trial_order": [1, 1], "measurement": [1.25, np.nan],
+        })
+        saved = frame.astype({"difficulty_level": "int64"}).iloc[::-1]
+        sensitivity.assert_same_trials(frame, saved, ["measurement"])
+        changed_key = saved.copy()
+        changed_key.loc[0, "difficulty_level"] = 2
+        with self.assertRaisesRegex(AssertionError, "Trial identities"):
+            sensitivity.assert_same_trials(frame, changed_key, ["measurement"])
+        changed_value = saved.copy()
+        changed_value.loc[0, "measurement"] += 0.1
+        with self.assertRaises(AssertionError):
+            sensitivity.assert_same_trials(frame, changed_value, ["measurement"])
+        with self.assertRaises(AssertionError):
+            sensitivity.assert_same_trials(frame, pd.concat([saved, saved.iloc[:1]]), ["measurement"])
+        changed_missing = saved.copy()
+        changed_missing.loc[1, "measurement"] = 0.0
+        with self.assertRaises(AssertionError):
+            sensitivity.assert_same_trials(frame, changed_missing, ["measurement"])
+
     def test_split_is_applied_before_tracker_reads_and_outputs_render(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -94,9 +119,10 @@ class SensitivityTests(unittest.TestCase):
             original = sensitivity.measure_trial
             cached = {}
             def measure(meta, *args):
-                if meta["condition_name"] not in cached:
-                    cached[meta["condition_name"]] = list(original(meta, *args))
-                for name, family, value, features, qc, errors in cached[meta["condition_name"]]:
+                key = (meta["condition_name"], tuple(c[0] for c in args[-1]))
+                if key not in cached:
+                    cached[key] = list(original(meta, *args))
+                for name, family, value, features, qc, errors in cached[key]:
                     yield name, family, value, features, qc.copy(), errors
 
             with patch.object(sensitivity.fe01, "load_tracker_table", side_effect=read) as load, \
@@ -111,8 +137,9 @@ class SensitivityTests(unittest.TestCase):
             self.assertEqual(manifest["search_and_reach_grab_scope"], "all_valid_product_grabs")
             self.assertEqual(manifest["detector_validation"], "not performed")
             self.assertEqual(len(pd.read_csv(output/"trial_sensitivity.csv")), 312*28)
-            for name in ("feature_sensitivity.pdf", "event_qc_sensitivity.pdf"):
-                self.assertTrue((output/name).read_bytes().startswith(b"%PDF"))
+            self.assertEqual({f.name for f in output.glob("*.csv")}, {"trial_sensitivity.csv"})
+            self.assertFalse((output / "feature_sensitivity.pdf").exists())
+            self.assertFalse((output / "event_qc_sensitivity.pdf").exists())
             expected = {
                 "01_grab_minimum_duration.pdf", "02_grab_merge_gap.pdf",
                 "03_list_focus_minimum_duration.pdf", "04_target_focus_minimum_duration.pdf",
@@ -137,6 +164,46 @@ class SensitivityTests(unittest.TestCase):
                 load.assert_not_called()
             self.assertEqual({f.name for f in refreshed.glob("*.pdf")}, expected)
             self.assertEqual((refreshed / "captions.md").read_text(encoding="utf-8"), captions)
+
+            final = tmp / "final"
+            opened.clear()
+            with patch.object(sensitivity.fe01, "load_tracker_table", side_effect=read) as load, \
+                    patch.object(sensitivity, "measure_trial", side_effect=measure), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sensitivity.run(trials, tmp, catalogue, holdout, final, finalize_from=output)
+                self.assertEqual(load.call_count, 312)
+            self.assertEqual(opened, {f"P{i:02d}" for i in range(1, 27)})
+            final_manifest = json.loads((final / "sensitivity_manifest.json").read_text())
+            self.assertTrue(final_manifest["threshold_selected"])
+            self.assertTrue(final_manifest["final_configuration_check"]["passed"])
+            self.assertEqual(len(pd.read_csv(final / "trial_sensitivity.csv")), 312 * 29)
+            self.assertEqual(json.loads((final / "selected_settings.json").read_text()),
+                             final_manifest["scenarios"][sensitivity.FINAL_SCENARIO])
+            self.assertEqual({f.name for f in final.glob("*.csv")}, {"trial_sensitivity.csv"})
+            selected_rows = pd.read_csv(final / "trial_sensitivity.csv", float_precision="round_trip")
+            selected_rows = selected_rows.loc[selected_rows.scenario.eq(sensitivity.FINAL_SCENARIO),
+                                               [*sensitivity.TRIAL_KEY, *sensitivity.FEATURES]]
+            synthetic_reserved = selected_rows.loc[selected_rows.participant_id.isin(
+                [f"P{i:02d}" for i in range(1, 7)])].copy()
+            synthetic_reserved["participant_id"] = synthetic_reserved.participant_id.map(
+                {f"P{i:02d}": f"P{i+26:02d}" for i in range(1, 7)})
+            full = pd.concat([selected_rows, synthetic_reserved], ignore_index=True)
+            plotter = importlib.import_module("11_plot_descriptive_features")
+            extraction_manifest = {"extraction_settings": final_manifest["scenarios"][sensitivity.FINAL_SCENARIO],
+                                   "input_sha256": final_manifest["input_sha256"],
+                                   "code_sha256": final_manifest["code_sha256"]}
+            train, _ = plotter.training_trials(full, holdout, final / "sensitivity_manifest.json",
+                                               extraction_manifest)
+            self.assertEqual(len(train), 312)
+            self.assertEqual(set(train.participant_id), {f"P{i:02d}" for i in range(1, 27)})
+            with self.assertRaisesRegex(ValueError, "selected configuration"):
+                plotter.training_trials(full, holdout, final / "sensitivity_manifest.json",
+                                       {**extraction_manifest, "extraction_settings": {}})
+            changed = full.copy()
+            changed.loc[0, sensitivity.FEATURES[1]] += 1
+            with self.assertRaises(AssertionError):
+                plotter.training_trials(changed, holdout, final / "sensitivity_manifest.json",
+                                       extraction_manifest)
 
             bad = pd.read_csv(holdout)
             bad.loc[0, "split"] = "test"

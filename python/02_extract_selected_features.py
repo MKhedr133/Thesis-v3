@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -191,6 +192,31 @@ class TrackerLoadResult(NamedTuple):
 
     table: pd.DataFrame
     warnings: list[str]
+
+
+@dataclass(frozen=True)
+class ExtractionSettings:
+    grab_duration_s: float = 0.20
+    grab_merge_s: float = 0.10
+    list_focus_s: float = 0.0
+    target_focus_s: float = 0.0
+    reach_floor_m_s: float = 0.05
+    reach_peak_fraction: float = 0.05
+    reach_sustained_s: float = 0.10
+    path_displacement_m: float = 0.02
+    use_previous_grab_release: bool = False
+
+
+    def __post_init__(self):
+        values = asdict(self)
+        boundary = values.pop("use_previous_grab_release")
+        if type(boundary) is not bool:
+            raise ValueError("use_previous_grab_release must be boolean.")
+        if any(type(value) not in (int, float) or not np.isfinite(value) or value < 0
+               for value in values.values()):
+            raise ValueError("Extraction thresholds must be finite non-negative numbers.")
+        if self.reach_peak_fraction > 1 or self.path_displacement_m <= 0:
+            raise ValueError("Peak fraction must be at most one; path displacement must be positive.")
 
 
 class GrabDetectionConfig(NamedTuple):
@@ -1811,6 +1837,10 @@ def detect_focus_episodes(
     )
 
 
+def minimum_focus_duration(episodes, threshold):
+    return tuple(e for e in episodes if e.focus_duration_seconds >= threshold - 1e-9)
+
+
 def detect_list_visits(
     focus_episodes: Sequence[FocusEpisode],
 ) -> tuple[ListVisit, ...]:
@@ -2233,6 +2263,7 @@ def _build_product_grab_features_with_cache(
     *,
     cache: _TrialSignalCache,
     all_grabs: bool = False,
+    minimum_straight_distance_meters: float = 0.02,
 ) -> ProductGrabOutputResult:
     """Build one auditable product-grab table without writing a file."""
     warnings: list[str] = []
@@ -2324,7 +2355,7 @@ def _build_product_grab_features_with_cache(
                 event.hand,
                 float(reach_start),
                 float(event.grab_start_seconds),
-                0.02,
+                minimum_straight_distance_meters,
                 row_warnings,
                 motion=cache.hand_motion(event.hand),
             )
@@ -3216,6 +3247,7 @@ def run_full_extraction(
     mental_demand_path: Path | None = None,
     *,
     all_grabs: bool = False,
+    settings: ExtractionSettings | None = None,
     on_extracted_trial: Callable[
         [Mapping[str, object], _TrialSignalCache, Sequence[FocusEpisode], Sequence[ListVisit], pd.DataFrame],
         None,
@@ -3231,6 +3263,12 @@ def run_full_extraction(
     tables without writing FE-01 files or figures. The descriptive opt-in
     broadens search and reach eligibility without changing the FE-01 default.
     """
+    if settings is not None and (not all_grabs or output_dir is not None):
+        raise ValueError("Explicit settings require the all-grab descriptive extractor.")
+    settings = settings or ExtractionSettings()
+    grab_config = GrabDetectionConfig(settings.grab_duration_s, settings.grab_merge_s)
+    reach_config = ReachDetectionConfig(settings.reach_floor_m_s, settings.reach_peak_fraction,
+                                        settings.reach_sustained_s)
     if limit is not None and limit < 1:
         raise ValueError("--limit must be at least 1")
 
@@ -3332,6 +3370,7 @@ def run_full_extraction(
                     catalog,
                     source_row["difficulty_level"],
                     source_row["language"],
+                    grab_config,
                     cache=signal_cache,
                 )
                 grab_events = grab_result.events
@@ -3345,15 +3384,18 @@ def run_full_extraction(
                 )
                 for warning in focus_result.warnings:
                     add_unique_warning(trial_warnings, warning)
-                list_visits = detect_list_visits(focus_result.episodes)
+                list_visits = detect_list_visits(
+                    minimum_focus_duration(focus_result.episodes, settings.list_focus_s)
+                )
 
                 search_result = _detect_search_intervals_with_cache(
                     tracker,
                     grab_events,
                     list_visits,
-                    focus_result.episodes,
+                    minimum_focus_duration(focus_result.episodes, settings.target_focus_s),
                     cache=signal_cache,
                     all_grabs=all_grabs,
+                    use_previous_grab_release=settings.use_previous_grab_release,
                 )
                 search_intervals = search_result.intervals
                 for warning in search_result.warnings:
@@ -3362,6 +3404,7 @@ def run_full_extraction(
                 reach_result = _detect_reach_intervals_with_cache(
                     tracker,
                     grab_events,
+                    reach_config,
                     search_intervals=search_intervals,
                     cache=signal_cache,
                     all_grabs=all_grabs,
@@ -3383,6 +3426,7 @@ def run_full_extraction(
                 reach_features = _aggregate_trial_reach_features_with_cache(
                     reach_intervals,
                     tracker,
+                    settings.path_displacement_m,
                     cache=signal_cache,
                 )
                 for warning in reach_features.warnings:
@@ -3396,6 +3440,7 @@ def run_full_extraction(
                     tracker,
                     cache=signal_cache,
                     all_grabs=all_grabs,
+                    minimum_straight_distance_meters=settings.path_displacement_m,
                 )
                 for warning in product_result.warnings:
                     add_unique_warning(trial_warnings, warning)
