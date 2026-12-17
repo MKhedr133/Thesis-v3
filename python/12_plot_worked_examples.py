@@ -226,10 +226,10 @@ def timeline(trace):
             ("Locating a product", "Search", g.search_start_seconds, g.first_target_focus_seconds),
             ("Reaching for a product", "Reach", g.reach_start_seconds, g.grab_start_seconds)]
     for y, (_, colour, starts, ends) in enumerate(rows):
-        for a, b in zip(starts, ends):
+        for i, (a, b) in enumerate(zip(starts, ends)):
             if pd.notna(a) and pd.notna(b):
-                ax.broken_barh([(a-origin, b-a)], (y-.18, .36), facecolors=("#B7BEC8" if y == 0 and a == v.list_visit_start_seconds.iloc[0]
-                                              else COLOURS[colour]))
+                fill = "#B7BEC8" if y == 0 and v.is_initial_view.iloc[i] else COLOURS[colour]
+                ax.broken_barh([(a-origin, b-a)], (y-.18, .36), facecolors=fill)
                 if a == b:
                     ax.plot(a-origin, y, marker="|", color=COLOURS[colour], markersize=6)
     starts = g.grab_start_seconds.to_numpy()-origin
@@ -292,10 +292,11 @@ def zoom(trace):
             ax.plot(a, y, marker="|", color=COLOURS[colour], markersize=7)
     origin = trace["recording_bounds_seconds"][0]
     grabs = pd.DataFrame(trace["grabs"]).grab_start_seconds.to_numpy()-origin
-    for i, t in enumerate(grabs, 1):
+    for t in np.unique(grabs):
         if offset-1e-9 <= t <= e["grab_start"]+1e-9:
+            numbers = np.flatnonzero(grabs == t)+1
             ax.plot(t, 0, "o", color="#222222", markersize=4, zorder=5)
-            ax.text(t, -.30, str(i), ha="center", va="center", fontsize=8)
+            ax.text(t, -.30, ", ".join(map(str, numbers)), ha="center", va="center", fontsize=8)
     ax.set(yticks=[0, 1, 2, 3], yticklabels=["Product grabs", "Reaching for a product",
            "Locating a product", "Focused objects"], ylim=(-.55, 4.55))
     ax.tick_params(axis="y", length=0)
@@ -404,10 +405,18 @@ def controller_path(trace):
 
 def grab_intervals(trace):
     fig, ax = figure(2.35)
-    intervals = np.diff(pd.DataFrame(trace["grabs"]).grab_start_seconds)
+    starts = pd.DataFrame(trace["grabs"]).grab_start_seconds.to_numpy()
+    intervals = np.diff(starts)
     bars = ax.bar(np.arange(1, len(intervals)+1), intervals, color=COLOURS["Search"], width=.68)
-    selected = trace["grab_number"]-2
-    if 0 <= selected < len(bars):
+    # Highlight only a consecutive pair with exactly the displayed boundaries.
+    # This avoids assigning a zero-duration pair to a selected simultaneous grab.
+    d = trace["detail"]
+    left = d["time_origin_seconds"]
+    end = left + d["events"]["grab_start"]
+    matches = np.flatnonzero(np.isclose(starts[:-1], left, rtol=0, atol=1e-9)
+                             & np.isclose(starts[1:], end, rtol=0, atol=1e-9))
+    if len(matches) == 1:
+        selected = matches[0]
         bars[selected].set_edgecolor("#20242A")
         bars[selected].set_linewidth(1.5)
         bars[selected].set_label("Selected grab interval")
@@ -541,7 +550,7 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
              "controller path relative to its first recorded position within the reaching interval. The dashed "
              "line joins the first and last valid controller positions, not the product centre; the axes have "
              "equal metric scales. Endpoint labels refer to these recorded samples. Figure 06 shows time between "
-             "consecutive grab starts, with the selected pair outlined. Figure 07 shows list visit durations, "
+             "consecutive grab starts, outlining the pair that matches the selected interval when present. Figure 07 shows list visit durations, "
              "with the selected list visit outlined. Figure 08 reports all ten session-level measurements.", ""]
     development = set(train.participant_id)
     with PdfPages(output / "worked_examples_all.pdf") as combined:
