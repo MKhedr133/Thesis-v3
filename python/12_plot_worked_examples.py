@@ -199,7 +199,7 @@ def trial_clock(trace):
                     for k, v in d["events"].items()}
 
 
-TIME_LABEL = "Time since start of trial recording (s)"
+TIME_LABEL = "Session time (s)"
 
 
 def number_events(ax, times, y, duration, *, selected=None, colour="#333333"):
@@ -221,23 +221,24 @@ def timeline(trace):
     fig, ax = figure(2.65)
     ax.axvspan(offset, e["grab_start"], facecolor="#DCEAF3", alpha=.55, zorder=0,
                edgecolor="#0072B2", linestyle="--", linewidth=1.2,
-               label="Selected interaction (Figure 02)")
+               label="Selected interaction")
     rows = [("Shopping list viewing", "List focus", v.list_visit_start_seconds, v.list_visit_end_seconds),
-            ("Product locating interval", "Search", g.search_start_seconds, g.first_target_focus_seconds),
-            ("Product reaching interval", "Reach", g.reach_start_seconds, g.grab_start_seconds)]
+            ("Locating a product", "Search", g.search_start_seconds, g.first_target_focus_seconds),
+            ("Reaching for a product", "Reach", g.reach_start_seconds, g.grab_start_seconds)]
     for y, (_, colour, starts, ends) in enumerate(rows):
         for a, b in zip(starts, ends):
             if pd.notna(a) and pd.notna(b):
-                ax.broken_barh([(a-origin, b-a)], (y-.18, .36), facecolors=COLOURS[colour])
+                ax.broken_barh([(a-origin, b-a)], (y-.18, .36), facecolors=("#B7BEC8" if y == 0 and a == v.list_visit_start_seconds.iloc[0]
+                                              else COLOURS[colour]))
                 if a == b:
                     ax.plot(a-origin, y, marker="|", color=COLOURS[colour], markersize=6)
     starts = g.grab_start_seconds.to_numpy()-origin
     ax.vlines(starts, 2.80, 3.14, color="#222222", lw=1.15)
-    ax.scatter(starts, np.full(len(starts), 3.0), marker="v", s=18, color="#222222", zorder=4)
+    ax.scatter(starts, np.full(len(starts), 3.0), marker="o", s=12, color="#222222", zorder=4)
     number_events(ax, starts, 3.38, duration, selected=trace["grab_number"])
     number_events(ax, (v.list_visit_start_seconds+v.list_visit_end_seconds)/2-origin,
-                  -.36, duration, colour="#81500F")
-    ax.set(yticks=range(4), yticklabels=[r[0] for r in rows]+["Product grab starts"],
+                  -.36, duration, selected=selected_visit(trace), colour="#81500F")
+    ax.set(yticks=range(4), yticklabels=[r[0] for r in rows]+["Product grabs"],
            ylim=(3.62, -.60), xlim=(0, duration), xlabel=TIME_LABEL)
     ax.tick_params(axis="y", length=0)
     ax.grid(axis="x", color="#E5E7EB", lw=.55)
@@ -255,54 +256,78 @@ def interaction_axes(trace, ax):
     return offset, e
 
 
+EVENT_STYLES = {
+    "search_start": ("Start of search", "#737780", ":"),
+    "first_target_focus": ("Product focus", COLOURS["Search"], "--"),
+    "reach_start": ("Start of reaching", COLOURS["Reach"], "-."),
+    "grab_start": ("Product grab", "#222222", "-"),
+}
+
+
 def guides(ax, events, keys):
-    labels = {"search_start": "Search start", "first_target_focus": "First qualifying product focus",
-              "reach_start": "Detected reach onset", "grab_start": "Product grab start"}
     for key in keys:
-        ax.axvline(events[key], color="#222222" if key == "grab_start" else "#7B8189",
-                   ls="-" if key == "grab_start" else (0, (3, 3)), lw=1.05 if key == "grab_start" else .75,
-                   label=labels[key])
+        label, colour, style = EVENT_STYLES[key]
+        ax.axvline(events[key], color=colour, ls=style,
+                   lw=1.05 if key == "grab_start" else .85, label=label)
+
+
+def selected_visit(trace):
+    """Return the chronological visit ending at the selected search start."""
+    v = pd.DataFrame(trace["visits"])
+    start = trace["detail"]["time_origin_seconds"] + trace["detail"]["events"]["search_start"]
+    matches = np.flatnonzero(np.isclose(v.list_visit_end_seconds, start, atol=1e-9, rtol=0))
+    return int(matches[-1]+1) if len(matches) else None
 
 
 def zoom(trace):
     d = trace["detail"]
-    fig, ax = figure(2.65)
+    fig, ax = figure(3.1)
     offset, e = interaction_axes(trace, ax)
     for a, b, category in d["focus"]:
-        ax.broken_barh([(a+offset, b-a)], (1.76, .48), facecolors=COLOURS[category])
-    for y, a, b, colour in [(1, e["search_start"], e["first_target_focus"], "Search"),
-                            (0, e["reach_start"], e["grab_start"], "Reach")]:
-        ax.broken_barh([(a, b-a)], (y-.24, .48), facecolors=COLOURS[colour], alpha=.40)
+        ax.broken_barh([(a+offset, b-a)], (2.76, .48), facecolors=COLOURS[category])
+    for y, a, b, colour in [(2, e["search_start"], e["first_target_focus"], "Search"),
+                            (1, e["reach_start"], e["grab_start"], "Reach")]:
+        ax.broken_barh([(a, b-a)], (y-.24, .48), facecolors=COLOURS[colour])
         if a == b:
             ax.plot(a, y, marker="|", color=COLOURS[colour], markersize=7)
-    ax.set(yticks=[0, 1, 2], yticklabels=["Product reaching interval", "Product locating interval",
-           "Recorded object focus"], ylim=(-.45, 2.45))
+    origin = trace["recording_bounds_seconds"][0]
+    grabs = pd.DataFrame(trace["grabs"]).grab_start_seconds.to_numpy()-origin
+    for i, t in enumerate(grabs, 1):
+        if offset-1e-9 <= t <= e["grab_start"]+1e-9:
+            ax.plot(t, 0, "o", color="#222222", markersize=4, zorder=5)
+            ax.text(t, -.30, str(i), ha="center", va="center", fontsize=8)
+    ax.set(yticks=[0, 1, 2, 3], yticklabels=["Product grabs", "Reaching for a product",
+           "Locating a product", "Focused objects"], ylim=(-.55, 4.55))
     ax.tick_params(axis="y", length=0)
     ax.spines["left"].set_visible(False)
-    guides(ax, e, ("search_start", "first_target_focus", "reach_start", "grab_start"))
-    # Use a compact focus-category key; label event boundaries directly.
+    guides(ax, e, tuple(EVENT_STYLES))
     patches = [Patch(color=COLOURS[k], label=l) for k,l in
-               [("Other focus", "Other focus"), ("Non-task focus", "Non-task focus"),
-                ("Target-labelled focus", "Target-labelled focus"), ("List focus", "List focus")]]
+               [("List focus", "Shopping list"), ("Other focus", "Other objects"),
+                ("Non-task focus", "Non-task objects"), ("Target-labelled focus", "Target product")]]
     ax.legend(handles=patches, frameon=False, ncol=4, fontsize=8, loc="lower center",
               bbox_to_anchor=(.5, 1.015), borderaxespad=0, columnspacing=.9)
-    # Different linestyles for non-grab boundaries are redundant when coincident;
-    # small, direct labels connect the guides to their actual event coordinates.
-    times = sorted([(e["search_start"], "Search start"), (e["first_target_focus"], "Product focus"),
-                    (e["reach_start"], "Reach onset"), (e["grab_start"], "Grab start")])
+    # Label event positions directly, even when timestamps are close. Use two
+    # staggered rows to keep short labels apart and preserve actual event times.
+    times = sorted([(e[k], label, colour) for k, (label, colour, _) in EVENT_STYLES.items()])
     span = e["grab_start"]-offset
-    xs = np.asarray([(t-offset)/span for t, _ in times])
-    pos = np.clip(xs, .03, .86)
+    xs = np.asarray([(t-offset)/span for t, _, _ in times])
+    pos = np.clip(xs, .08, .86)
     for i in range(1, len(pos)):
-        pos[i] = max(pos[i], pos[i-1]+.20)
-    if pos[-1] > .89:
-        pos -= pos[-1]-.89
-    # Position labels in extra space above the focus lane, not over recorded bars.
-    ax.set_ylim(-.45, 3.45)
-    for (t, label), x in zip(times, pos):
-        ax.annotate(label, xy=(t, 2.28), xytext=(offset+x*span, 3.10),
-                    ha="center", va="center", fontsize=7.5,
-                    arrowprops={"arrowstyle": "-", "color": "#7B8189", "lw": .55})
+        pos[i] = max(pos[i], pos[i-1]+.18)
+    if pos[-1] > .88:
+        pos -= pos[-1]-.88
+    for i, ((t, label, colour), x) in enumerate(zip(times, pos)):
+        ax.annotate(label, xy=(t, 3.27), xytext=(offset+x*span, 3.65+.55*(i%2)),
+                    ha="center", va="center", fontsize=8, color=colour,
+                    arrowprops={"arrowstyle": "-", "color": colour, "lw": .6})
+    visit = selected_visit(trace)
+    if visit is not None:
+        v = trace["visits"][visit-1]
+        left = max(offset, v["list_visit_start_seconds"]-origin)
+        right = v["list_visit_end_seconds"]-origin
+        if right > left:
+            ax.text((left+right)/2, 3, str(visit), ha="center", va="center",
+                    fontsize=8, color="white", weight="bold")
     return fig
 
 
@@ -311,7 +336,7 @@ def head_rotation(trace):
     offset, e = interaction_axes(trace, ax)
     h = np.asarray(trace["detail"]["head_rotation"], dtype=float)
     ax.axvspan(e["search_start"], e["first_target_focus"], color=COLOURS["Search"],
-               alpha=.08, label="Product locating interval")
+               alpha=.08, label="Locating a product")
     ax.plot(h[:, 0]+offset, h[:, 1], color=COLOURS["Search"], lw=1.6)
     ax.scatter(h[-1, 0]+offset, h[-1, 1], color=COLOURS["Search"], s=14, zorder=4)
     guides(ax, e, ("search_start", "first_target_focus"))
@@ -322,28 +347,72 @@ def head_rotation(trace):
 
 
 def controller_speed(trace):
-    fig, ax = figure(2.5)
+    fig, ax = figure(3.0)
     offset, e = interaction_axes(trace, ax)
     d = trace["detail"]
     s = np.asarray(d["hand_speed"], dtype=float)
     ax.axvspan(e["reach_start"], e["grab_start"], color=COLOURS["Reach"],
-               alpha=.10, label="Product reaching interval")
-    ax.plot(s[:, 0]+offset, s[:, 1], color=COLOURS["Reach"], lw=1.1)
+               alpha=.10, label="Reaching for a product")
+    times = s[:, 0]+offset
+    before = times < e["search_start"]
+    ax.plot(times, np.where(before, s[:, 1], np.nan), color="#9CA3AF", lw=1.1,
+            label="Movement before search")
+    ax.plot(times, np.where(~before, s[:, 1], np.nan), color=COLOURS["Reach"], lw=1.1,
+            label="Movement during detection window")
     ax.hlines(d["speed_threshold_m_s"], e["search_start"], e["grab_start"],
               color="#B87516", linestyles="--", lw=1.1, label="Effective speed threshold")
-    guides(ax, e, ("reach_start", "grab_start"))
+    guides(ax, e, ("search_start", "reach_start", "grab_start"))
     ax.set(ylabel="Controller speed (m/s)", ylim=(0, None))
     ax.legend(frameon=False, fontsize=8, ncol=2, loc="lower center", bbox_to_anchor=(.5, 1.015))
     panel(ax)
     return fig
 
 
+def controller_path(trace):
+    """Show the recorded 3-D path and the chord used by the reach path ratio."""
+    d = trace["detail"]
+    xyz = np.asarray(d["reach_path_xyz_m"], dtype=float)
+    xyz = xyz-xyz[0]
+    fig = plt.figure(figsize=(7.1, 3.65), layout="constrained")
+    grid = fig.add_gridspec(1, 2, width_ratios=(2.25, 1))
+    ax = fig.add_subplot(grid[0], projection="3d")
+    key = fig.add_subplot(grid[1])
+    key.set_axis_off()
+    ax.plot(*xyz.T, color=COLOURS["Reach"], lw=2, label="Controller path")
+    ax.plot(*xyz[[0, -1]].T, color="#222222", ls="--", lw=1.25, label="Straight-line distance")
+    ax.scatter(*xyz[[0, -1]].T, color=COLOURS["Reach"], s=22, marker="o", depthshade=False)
+    span = max(float(np.ptp(xyz, axis=0).max()), .01)
+    for setter, component in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), xyz.T):
+        middle = (component.max()+component.min())/2
+        setter(middle-.62*span, middle+.62*span)
+    ax.set_box_aspect((1, 1, 1))
+    ax.set_proj_type("ortho")
+    ax.set(xlabel="X position (m)", ylabel="Y position (m)", zlabel="Z position (m)")
+    ax.tick_params(labelsize=8, pad=1)
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.set_major_locator(MaxNLocator(4))
+        axis.pane.fill = False
+        axis.pane.set_edgecolor("#E5E7EB")
+    # Keep endpoint labels outside the data line as far as the actual
+    # geometry permits; their anchor remains the recorded endpoint.
+    ax.text(*xyz[0], "  Start of reaching", fontsize=8, ha="left")
+    ax.text(*xyz[-1], "  Product grab", fontsize=8, ha="left")
+    handles, labels = ax.get_legend_handles_labels()
+    key.legend(handles, labels, frameon=False, loc="center left", fontsize=9)
+    return fig
+
+
 def grab_intervals(trace):
     fig, ax = figure(2.35)
     intervals = np.diff(pd.DataFrame(trace["grabs"]).grab_start_seconds)
-    ax.bar(np.arange(1, len(intervals)+1), intervals, color=COLOURS["Search"], width=.68)
+    bars = ax.bar(np.arange(1, len(intervals)+1), intervals, color=COLOURS["Search"], width=.68)
+    selected = trace["grab_number"]-2
+    if 0 <= selected < len(bars):
+        bars[selected].set_edgecolor("#20242A")
+        bars[selected].set_linewidth(1.5)
+        bars[selected].set_label("Selected grab interval")
     ax.axhline(trace["trial"][extractor.PACE], color="#333333", lw=.9, ls="--",
-               label=f'Median: {trace["trial"][extractor.PACE]:.2f} s')
+               label=f'Session median: {trace["trial"][extractor.PACE]:.2f} s')
     ax.set(xlabel="Consecutive product grab numbers", ylabel="Time between grab starts (s)",
            ylim=(0, max(float(intervals.max()), .01)*1.12), xlim=(.5, len(intervals)+.5))
     stride = max(1, int(np.ceil(len(intervals)/12)))
@@ -357,16 +426,21 @@ def grab_intervals(trace):
 def list_visits(trace):
     fig, ax = figure(2.35)
     v = pd.DataFrame(trace["visits"])
-    ax.bar(np.arange(1, len(v)+1), v.list_visit_duration_seconds,
+    bars = ax.bar(np.arange(1, len(v)+1), v.list_visit_duration_seconds,
            color=["#9CA3AF" if initial else COLOURS["List focus"] for initial in v.is_initial_view],
            width=.68)
+    visit = selected_visit(trace)
+    if visit is not None:
+        bars[visit-1].set_edgecolor("#20242A")
+        bars[visit-1].set_linewidth(1.5)
     ax.set(xlabel="Shopping list visit number", ylabel="List viewing duration (s)",
            ylim=(0, max(float(v.list_visit_duration_seconds.max()), .01)*1.12),
            xlim=(.5, len(v)+.5))
     ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=12))
     ax.legend(handles=[Patch(color="#9CA3AF", label="Initial visit (excluded from rechecks)"),
-                       Patch(color=COLOURS["List focus"], label="Rechecks")],
-              fontsize=8, frameon=False, ncol=2, loc="lower right", bbox_to_anchor=(1, 1.015))
+                       Patch(color=COLOURS["List focus"], label="Rechecks"),
+                       Patch(facecolor="none", edgecolor="#20242A", label="Selected interaction")],
+              fontsize=8, frameon=False, ncol=3, loc="lower right", bbox_to_anchor=(1, 1.015))
     panel(ax)
     return fig
 
@@ -390,19 +464,20 @@ def trial_summary(trace):
 
 
 FIGURES = (
-    ("01_shopping_trial_timeline.pdf", timeline),
+    ("01_shopping_session_timeline.pdf", timeline),
     ("02_selected_product_interaction.pdf", zoom),
     ("03_head_rotation.pdf", head_rotation),
     ("04_controller_speed.pdf", controller_speed),
-    ("05_grab_intervals.pdf", grab_intervals),
-    ("06_shopping_list_visits.pdf", list_visits),
-    ("07_trial_measurements.pdf", trial_summary),
+    ("05_controller_path.pdf", controller_path),
+    ("06_grab_intervals.pdf", grab_intervals),
+    ("07_shopping_list_visits.pdf", list_visits),
+    ("08_session_measurements.pdf", trial_summary),
 )
 
 
 def render(trace, directory, combined):
     directory.mkdir()
-    with plt.rc_context(STYLE):
+    with plt.rc_context(STYLE), PdfPages(directory / "worked_example_all.pdf") as individual:
         for filename, draw in FIGURES:
             fig = draw(trace)
             try:
@@ -413,6 +488,7 @@ def render(trace, directory, combined):
                 fig.text(.01, -.045, f'{trial["participant_id"]} | {trial["condition_name"]} | '
                          f'Difficulty level {trial["difficulty_level"]} | {filename[:-4].replace("_", " ")}',
                          fontsize=8, color="#555555", ha="left", va="top")
+                individual.savefig(fig, bbox_inches="tight", pad_inches=.08)
                 combined.savefig(fig, bbox_inches="tight", pad_inches=.08)
             finally:
                 plt.close(fig)
@@ -449,20 +525,24 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
     (output / "traces").mkdir()
     summaries = []
     notes = ["# Worked examples", "", "One deterministic illustration per participant. "
-             "These figures illustrate extraction, not independent event annotations or model evaluation. "
-             "All time-based figures use time relative to the first recorded trial sample, including "
-             "inactive periods. Figure 01 highlights the exact interval shown in Figures 02–04. "
-             "Black triangular markers identify grab starts; chronological grab and list visit "
-             "numbers are displayed where space permits. Figure 05 uses the same grab numbers "
-             "for each consecutive pair. Figure 06 uses the list visit numbers and excludes the initial "
-             "visit from rechecks. Figure 02 displays complete logged object-focus episodes, "
-             "not physiological fixations. Gaps are not classified as non-task focus. "
-             "Target-labelled episodes include short episodes; the product-focus boundary marks "
-             "the first qualifying target focus. Figure 03 shows accumulated head rotation only "
-             "within the locating interval. Figure 04 shows the recorded controller speed and the "
-             "effective speed threshold over the search-start-to-grab interval; the selected reach "
-             "can begin before target focus. Figure 07 reports the ten trial-level measurements. "
-             "Reach trajectory is omitted from the figures; the computed ratio remains in the summary and trace.", ""]
+             "These figures illustrate measurement extraction, not independent event annotations or model evaluation. "
+             "Session time is relative to the first recorded sample, including inactive periods. "
+             "Figure 01 highlights the interval shown in Figures 02–04. Black markers indicate the start of each valid "
+             "product grab. Grab and list visit numbers are displayed where space permits. "
+             "Grey denotes the initial list visit, which is excluded from rechecks. "
+             "Figure 02 shows complete recorded object-focus episodes, not physiological fixations. "
+             "Gaps are not classified as non-task objects. Product focus marks the first focus episode "
+             "that satisfies the minimum product-focus duration. The blue and green bars indicate locating "
+             "and reaching intervals, which may overlap. Figure 03 shows cumulative head rotation only "
+             "during the locating interval. Figure 04 shows controller speed before and during the detection "
+             "window; the threshold applies only from the start of search to the product grab. "
+             "The start of reaching is obtained from the final qualifying sustained movement block, not "
+             "necessarily the first threshold crossing. Figure 05 shows the recorded three-dimensional "
+             "controller path relative to its first recorded position within the reaching interval. The dashed "
+             "line joins the first and last valid controller positions, not the product centre; the axes have "
+             "equal metric scales. Endpoint labels refer to these recorded samples. Figure 06 shows time between "
+             "consecutive grab starts, with the selected pair outlined. Figure 07 shows list visit durations, "
+             "with the selected list visit outlined. Figure 08 reports all ten session-level measurements.", ""]
     development = set(train.participant_id)
     with PdfPages(output / "worked_examples_all.pdf") as combined:
         for participant, group in data.groupby("participant_id", sort=True):

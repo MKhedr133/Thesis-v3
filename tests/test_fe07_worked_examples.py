@@ -54,8 +54,8 @@ class WorkedExamplesTests(unittest.TestCase):
             root = Path(tmp)
             with PdfPages(root / "all.pdf") as combined:
                 worked.render(trace, root / "P01", combined)
-                self.assertEqual(combined.get_pagecount(), 7)
-            expected = {name for name, _ in worked.FIGURES}
+                self.assertEqual(combined.get_pagecount(), 8)
+            expected = {name for name, _ in worked.FIGURES} | {"worked_example_all.pdf"}
             self.assertEqual({p.name for p in (root / "P01").glob("*.pdf")}, expected)
             self.assertTrue(all(p.read_bytes().startswith(b"%PDF") for p in (root / "P01").glob("*.pdf")))
         fig = worked.timeline(trace)
@@ -68,12 +68,23 @@ class WorkedExamplesTests(unittest.TestCase):
         try:
             self.assertTrue(all(fig.axes[0].get_xlabel() == worked.TIME_LABEL for fig in figs))
             self.assertTrue(all(fig.axes[0].get_xlim() == figs[0].axes[0].get_xlim() for fig in figs))
-            self.assertTrue({"Search start", "Product focus", "Reach onset", "Grab start"} <=
+            self.assertTrue({"Start of search", "Product focus", "Start of reaching", "Product grab"} <=
                             {t.get_text() for t in figs[0].axes[0].texts})
             self.assertAlmostEqual(figs[1].axes[0].lines[0].get_xdata()[0], 4.)
         finally:
             for fig in figs:
                 worked.plt.close(fig)
+        fig = worked.controller_path(trace)
+        try:
+            ax = fig.axes[0]
+            self.assertEqual(ax.get_zlabel(), "Z position (m)")
+            xyz = np.array(trace["detail"]["reach_path_xyz_m"])
+            np.testing.assert_allclose(np.array(ax.lines[0].get_data_3d()).T, xyz-xyz[0])
+            np.testing.assert_allclose(np.array(ax.lines[1].get_data_3d()).T, xyz[[0, -1]]-xyz[0])
+            np.testing.assert_allclose(np.ptp([ax.get_xlim(), ax.get_ylim(), ax.get_zlim()], axis=1),
+                                       np.ptp(ax.get_xlim()))
+        finally:
+            worked.plt.close(fig)
         fig = worked.trial_summary(trace)
         try:
             self.assertEqual(len(fig.axes[0].tables), 1)
