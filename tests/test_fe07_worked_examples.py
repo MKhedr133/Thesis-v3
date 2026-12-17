@@ -56,6 +56,21 @@ class WorkedExamplesTests(unittest.TestCase):
                 worked.render(trace, root / "example.pdf", combined)
                 self.assertEqual(combined.get_pagecount(), 2)
             self.assertTrue((root / "example.pdf").read_bytes().startswith(b"%PDF"))
+        fig = worked.overview(trace)
+        try:
+            self.assertEqual(len(fig.axes), 3)
+            self.assertFalse(fig.texts)
+            self.assertFalse(any(ax.tables for ax in fig.axes))
+            self.assertEqual(fig.axes[0].get_xlabel(), "Time (s)")
+        finally:
+            worked.plt.close(fig)
+        fig = worked.detail(trace)
+        try:
+            self.assertEqual(len(fig.axes), 4)
+            self.assertFalse(fig.texts)
+            self.assertEqual(fig.axes[2].get_xlabel(), "Time (s)")
+        finally:
+            worked.plt.close(fig)
         self.assertEqual(worked.finite_number(None), "Unavailable")
 
 
