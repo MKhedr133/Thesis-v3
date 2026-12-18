@@ -1,4 +1,4 @@
-"""Create standalone report figures from the checked FE-04 extraction."""
+"""Create standalone worked-example figures for all sessions from the checked extraction."""
 from __future__ import annotations
 
 import argparse
@@ -52,17 +52,11 @@ def trial_rows(table, trial):
     return table.loc[keep].reset_index(drop=True)
 
 
-def ordered_trials(trials):
-    """Fixed order, independent of the measurement values."""
-    order = {c: i for i, c in enumerate(descriptive.CONDITIONS)}
-    return sorted(trials.to_dict("records"),
-                  key=lambda r: (order[r["condition_name"]],
-                                 abs(r["difficulty_level"] - 2), r["difficulty_level"]))
-
-
 def eligible_grabs(grabs, visits, median_search):
     """Return candidate row positions, nearest to the trial's search median first."""
     candidates = []
+    if pd.isna(median_search) or not np.isfinite(median_search):
+        return candidates
     for i, g in grabs.iterrows():
         times = [g[k] for k in ("search_start_seconds", "first_target_focus_seconds",
                                 "reach_start_seconds", "grab_start_seconds", "reach_path_ratio")]
@@ -88,12 +82,11 @@ def assert_events(actual, saved, fields):
                                   check_dtype=False, check_exact=False, atol=1e-9, rtol=0)
 
 
-def reproduce(trial, saved_grabs, saved_visits, raw_root, catalogue, settings, reach_method="raw"):
+def reproduce(trial, saved_grabs, saved_visits, raw_root, catalogue, settings, reach_method="raw", *, qc):
     """Read one tracker and reuse the exact maintained detection and aggregation functions."""
     meta = dict(trial)
     meta["difficulty_level"] = int(trial["recorded_difficulty_code"])
-    meta.update(language=saved_grabs.iloc[0].language,
-                participant_group=saved_grabs.iloc[0].participant_group)
+    meta.update(language=qc["language"], participant_group=qc["participant_group"])
     tracker_path = core.build_trial_paths(meta, raw_root).tracker
     tracker = core.load_tracker_table(tracker_path).table
     cache = core._TrialSignalCache(tracker)
@@ -119,8 +112,10 @@ def reproduce(trial, saved_grabs, saved_visits, raw_root, catalogue, settings, r
         searches, episodes, tracker, catalogue, cache=cache)
     motor = core._aggregate_trial_reach_features_with_cache(
         reaches, tracker, settings.path_displacement_m, cache=cache)
-    values = [np.median(np.diff(grabs.grab_start_seconds)), pace.list_recheck_count,
-              pace.total_list_recheck_duration_seconds, locate.median_time_to_target_seconds,
+    values = [np.median(np.diff(grabs.grab_start_seconds)) if len(grabs) > 1 else np.nan,
+              pace.list_recheck_count if episodes else np.nan,
+              pace.total_list_recheck_duration_seconds if episodes else np.nan,
+              locate.median_time_to_target_seconds,
               locate.median_irrelevant_focus_duration_seconds, locate.median_head_turning_degrees,
               motor.median_reach_duration_seconds, motor.median_reach_path_ratio]
     np.testing.assert_allclose(np.asarray(values, dtype=float),
@@ -363,10 +358,11 @@ def lanes(ax, grabs, origin, lo, hi):
 def session_axes(trace, height):
     origin, finish = trace["session_window"]["bounds_seconds"]
     duration = finish-origin
-    offset, events = trial_clock(trace)
     fig, ax = figure(height)
-    ax.axvspan(events["search_start"], events["grab_start"], facecolor="#DCEAF3",
-               edgecolor="#0072B2", alpha=.55, linestyle="--", linewidth=1.1, zorder=0)
+    if trace["detail"] is not None:
+        _, events = trial_clock(trace)
+        ax.axvspan(events["search_start"], events["grab_start"], facecolor="#DCEAF3",
+                   edgecolor="#0072B2", alpha=.55, linestyle="--", linewidth=1.1, zorder=0)
     ax.set(xlim=(0, duration), xlabel=TIME_LABEL)
     if np.isclose(duration, 90.):
         ax.set_xticks(np.arange(0,91,15))
@@ -394,14 +390,15 @@ def timeline(trace):
             ax.broken_barh(spans,(i-.24,.48),facecolors=FOCUS_COLOURS[category],linewidths=0)
     ax.set(yticks=range(len(categories)), yticklabels=categories,
            ylim=(len(categories)-.5,-.5))
-    ax.legend(handles=[selection_patch()], frameon=False, loc="lower right",
-              bbox_to_anchor=(1,1.01), fontsize=8)
+    if trace["detail"] is not None:
+        ax.legend(handles=[selection_patch()], frameon=False, loc="lower right",
+                  bbox_to_anchor=(1,1.01), fontsize=8)
     return fig
 
 
 def activities(trace):
     fig, ax, origin, duration = session_axes(trace, 2.8)
-    grabs = pd.DataFrame(trace["grabs"])
+    grabs = pd.DataFrame(trace["grabs"], columns=GRAB_FIELDS)
     for y, start, end, colour in (
         (2,"search_start_seconds","first_target_focus_seconds",COLOURS["Search"]),
         (1,"reach_start_seconds","grab_start_seconds",COLOURS["Reach"]),
@@ -411,17 +408,20 @@ def activities(trace):
                 a,b=max(a-origin,0),min(b-origin,duration)
                 if b>a:
                     ax.broken_barh([(a,b-a)],(y-.22,.44),facecolors=colour)
-    starts = grabs.grab_start_seconds.to_numpy()-origin
+    starts = grabs.grab_start_seconds.to_numpy(dtype=float)-origin
     for t in starts:
         if 0 <= t <= duration:
             ax.plot(t,0,"o",color="#222222",markersize=3.5,zorder=5)
     extra_rows = number_events(ax, starts, -.35, duration)
     ax.set(yticks=[0,1,2], yticklabels=["Holding a product","Reaching for a product","Locating a product"],
            ylim=(-.55 - .20 * extra_rows,2.55))
-    ax.legend(handles=[Line2D([0],[0],marker="o",ls="none",color="#222222",
-                              label="Grab start (numbered in order)"),
-                       selection_patch(f'Grab {trace["grab_number"]}: interaction shown in detail')],
-              frameon=False,ncol=2,loc="lower right",bbox_to_anchor=(1,1.01),fontsize=8)
+    handles = [Line2D([0],[0],marker="o",ls="none",color="#222222",
+                      label="Grab start (numbered in order)")] if len(grabs) else []
+    if trace["detail"] is not None:
+        handles.append(selection_patch(f'Grab {trace["grab_number"]}: interaction shown in detail'))
+    if handles:
+        ax.legend(handles=handles, frameon=False,ncol=2,loc="lower right",
+                  bbox_to_anchor=(1,1.01),fontsize=8)
     return fig
 
 
@@ -547,27 +547,81 @@ FIGURES = (
 
 
 def render(trace, directory, combined):
-    directory.mkdir()
-    with plt.rc_context(STYLE), PdfPages(directory / "worked_example_all.pdf") as individual:
+    directory.mkdir(parents=True)
+    with plt.rc_context(STYLE):
         summary = trial_summary(trace)
         try:
             summary.savefig(directory / "session_measurements.pdf", bbox_inches="tight", pad_inches=.08)
         finally:
             plt.close(summary)
-        for filename, draw in FIGURES:
-            fig = draw(trace)
-            try:
-                fig.savefig(directory / filename, bbox_inches="tight", pad_inches=.08)
-                trial = trace["trial"]
-                # Identify the example in the combined archive only; leave standalone
-                # report figures free of participant headers and internal file titles.
-                fig.text(.01, -.045, f'{trial["participant_id"]} | {trial["condition_name"]} | '
-                         f'Difficulty level {trial["difficulty_level"]} | {filename[:-4].replace("_", " ")}',
-                         fontsize=8, color="#555555", ha="left", va="top")
-                individual.savefig(fig, bbox_inches="tight", pad_inches=.08)
-                combined.savefig(fig, bbox_inches="tight", pad_inches=.08)
-            finally:
-                plt.close(fig)
+        if trace["session_window"] is None:
+            return ["session_measurements.pdf"]
+        figures = FIGURES if trace["detail"] is not None else FIGURES[:2]
+        with PdfPages(directory / "worked_example_all.pdf") as individual:
+            for filename, draw in figures:
+                fig = draw(trace)
+                try:
+                    fig.savefig(directory / filename, bbox_inches="tight", pad_inches=.08)
+                    trial = trace["trial"]
+                    fig.text(.01, -.045, f'{trial["participant_id"]} | {trial["condition_name"]} | '
+                             f'Difficulty level {trial["difficulty_level"]} | {filename[:-4].replace("_", " ")}',
+                             fontsize=8, color="#555555", ha="left", va="top")
+                    individual.savefig(fig, bbox_inches="tight", pad_inches=.08)
+                    combined.savefig(fig, bbox_inches="tight", pad_inches=.08)
+                finally:
+                    plt.close(fig)
+        return ["session_measurements.pdf", "worked_example_all.pdf", *[name for name, _ in figures]]
+
+
+def session_trace(trial, grabs, visits, qc, raw_root, catalogue, settings, reach_method,
+                  partition, display_seconds):
+    """Build one session trace; never substitute a different session for missing detail."""
+    trace = {"trial": records(pd.DataFrame([trial]))[0], "partition": partition,
+             "grabs": records(grabs[GRAB_FIELDS]), "visits": records(visits[LIST_FIELDS]),
+             "recording_bounds_seconds": None, "grab_number": None, "detail": None,
+             "raw_sha256": None, "session_window": None, "session_focus": [], "focus_mapping": []}
+    attempts = []
+    # The extraction QC records whether the tracker was processed, including
+    # zero-grab sessions. Never infer unavailable metadata from a grab row.
+    if not qc["tracker_loaded"] or pd.isna(qc["real_product_grab_count"]):
+        return trace, ["Tracker unavailable in saved extraction QC."]
+    meta, cache, episodes, vv, gg, raw_path = reproduce(
+        trial, grabs, visits, raw_root, catalogue, settings, reach_method, qc=qc)
+    times = np.asarray(cache.time_seconds(), dtype=float)
+    times = times[np.isfinite(times)]
+    trace["raw_sha256"] = digest(raw_path)
+    if not len(times):
+        return trace, ["No finite recorded timestamps."]
+    trace["recording_bounds_seconds"] = [float(times.min()), float(times.max())]
+    window = active_recording(cache)
+    lo, hi = window["bounds_seconds"]
+    if hi <= lo:
+        return trace, ["No positive recorded session duration."]
+    if display_seconds is not None:
+        if hi-lo < display_seconds-1e-9:
+            raise ValueError("Recorded display window is shorter than requested.")
+        window = {**window, "bounds_seconds": [lo, lo+display_seconds],
+                  "source": window["source"] + "; display crop",
+                  "display_crop_seconds": display_seconds}
+    focus, mapping = session_focus(episodes, catalogue, gg, cache)
+    trace.update(session_window=window, session_focus=focus, focus_mapping=mapping)
+    candidates = eligible_grabs(grabs, visits, trial["median_product_search_duration_seconds"])
+    for index in candidates:
+        try:
+            detail = detail_trace(meta, cache, episodes, vv, gg, index, settings, catalogue)
+            detail["target_product"] = core._focus_name_key(gg.iloc[index].canonical_product_name)
+            lo, hi = window["bounds_seconds"]
+            if (detail["time_origin_seconds"] < lo-1e-9
+                    or detail["time_origin_seconds"]+detail["events"]["grab_start"] > hi+1e-9):
+                raise ValueError("Selected interaction outside the display window.")
+        except ValueError as error:
+            attempts.append(f"Grab {index+1}: {error}")
+            continue
+        trace.update(grab_number=int(index+1), detail=detail)
+        break
+    if not candidates:
+        attempts.append("No eligible grab in this session.")
+    return trace, attempts
 
 
 def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, output, *, participant=None, condition=None, level=None, display_seconds=None):
@@ -592,6 +646,11 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
     visit_path = measurements / "shopping_list_visits.csv"
     grabs = pd.read_csv(grab_path, float_precision="round_trip")
     visits = pd.read_csv(visit_path, float_precision="round_trip")
+    qc_path = measurements / "feature_extraction_qc.csv"
+    qc = pd.read_csv(qc_path, float_precision="round_trip")
+    if len(qc) != len(data) or qc.duplicated(KEY).any() or not (
+            pd.MultiIndex.from_frame(data[KEY]).difference(pd.MultiIndex.from_frame(qc[KEY])).empty):
+        raise ValueError("Extraction QC must contain exactly one row per saved trial.")
     if len(grabs) != manifest["grab_count"]:
         raise ValueError("Saved grab count differs from the extraction manifest.")
     if participant is not None:
@@ -604,10 +663,11 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
         data = data.loc[data.condition_name.eq(condition) & data.difficulty_level.eq(level)]
         if len(data) != 1:
             raise ValueError("Expected exactly one worked-example session.")
+    if display_seconds is not None and participant is None:
+        raise ValueError("A display crop is only supported for development previews.")
     if display_seconds is not None and (not np.isfinite(display_seconds) or display_seconds <= 0):
         raise ValueError("Display duration must be positive.")
     output.mkdir(parents=True)
-    (output / "traces").mkdir()
     summaries = []
     notes = ["# Worked example", "",
              "Illustration of measurement extraction, not independently annotated events or model performance.",
@@ -623,89 +683,62 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
              "Session measurement values are calculated from the entire recorded trial, not the display crop.", ""]
     development = set(train.participant_id)
     with PdfPages(output / "worked_examples_all.pdf") as combined:
-        for participant, group in data.groupby("participant_id", sort=True):
-            attempts = []
-            chosen = None
-            for trial in ordered_trials(group):
-                g = trial_rows(grabs, trial).sort_values(["grab_start_seconds", "hand"], kind="stable").reset_index(drop=True)
-                v = trial_rows(visits, trial).sort_values(["list_visit_start_seconds", "list_visit_end_seconds"]).reset_index(drop=True)
-                candidates = eligible_grabs(g, v, trial["median_product_search_duration_seconds"])
-                if not candidates:
-                    attempts.append([trial["condition_name"], trial["difficulty_level"], "No eligible grab"])
-                    continue
-                meta, cache, episodes, vv, gg, raw_path = reproduce(
-                    trial, g, v, raw_root, catalogue, settings, reach_method)
-                window = active_recording(cache)
-                if display_seconds is not None:
-                    lo, hi = window["bounds_seconds"]
-                    if hi-lo < display_seconds-1e-9:
-                        raise ValueError("Recorded display window is shorter than requested.")
-                    window = {**window, "bounds_seconds": [lo,lo+display_seconds],
-                              "source": window["source"] + "; display crop",
-                              "display_crop_seconds": display_seconds}
-                focus, mapping = session_focus(episodes, catalogue, gg, cache)
-                for index in candidates:
-                    try:
-                        d = detail_trace(meta, cache, episodes, vv, gg, index, settings, catalogue)
-                        d["target_product"] = core._focus_name_key(gg.iloc[index].canonical_product_name)
-                        lo, hi = window["bounds_seconds"]
-                        if d["time_origin_seconds"] < lo-1e-9 or d["time_origin_seconds"]+d["events"]["grab_start"] > hi+1e-9:
-                            raise ValueError("Selected interaction outside the display window.")
-                    except ValueError as error:
-                        attempts.append([trial["condition_name"], trial["difficulty_level"], str(error)])
-                        continue
-                    times = cache.time_seconds()
-                    times = times[np.isfinite(times)]
-                    chosen = {"trial": trial, "partition": "development" if participant in development else "reserved",
-                              "grabs": records(g[GRAB_FIELDS]), "visits": records(v[LIST_FIELDS]),
-                              "recording_bounds_seconds": [float(times.min()), float(times.max())],
-                              "grab_number": int(index+1), "detail": d, "raw_sha256": digest(raw_path),
-                              "session_window": window, "session_focus": focus, "focus_mapping": mapping}
-                    # Convert NaN in saved trial values to null for portable JSON.
-                    chosen["trial"] = records(pd.DataFrame([trial]))[0]
-                    break
-                if chosen is not None:
-                    break
-            if chosen is None:
-                summaries.append({"participant_id": participant, "status": "Unavailable", "attempts": attempts})
-                notes.append(f"- {participant}: no qualifying example; see manifest.")
-                continue
-            trace_path = output / "traces" / f"{participant}.json"
-            trace_path.write_text(json.dumps(chosen, indent=2, allow_nan=False)+"\n", encoding="utf-8")
-            render(chosen, output / participant, combined)
-            summaries.append({"participant_id": participant, "status": "Available", "partition": chosen["partition"],
-                              "condition": chosen["trial"]["condition_name"], "level": chosen["trial"]["difficulty_level"],
-                              "grab_number": chosen["grab_number"], "trace_sha256": digest(trace_path), "attempts": attempts,
-                              "session_window": chosen["session_window"]})
-            notes.append(f'- {participant}: {chosen["trial"]["condition_name"]}, difficulty '
-                         f'{chosen["trial"]["difficulty_level"]}, interaction {chosen["grab_number"]} '
-                         f'({chosen["partition"]}).')
-            lo,hi = chosen["session_window"]["bounds_seconds"]
-            notes.append(f"Displayed period: {hi-lo:.2f} s; source: {chosen['session_window']['source']}; "
-                         f"90-second duration verified: {chosen['session_window']['nominal_90s_verified']}.")
-            if not chosen["session_window"]["nominal_90s_verified"]:
-                print(f"WARNING: {participant}: exact 90-second active period not verified; displaying {hi-lo:.2f} s.")
+        for trial in data.sort_values(["participant_id", "condition_name", "difficulty_level"]).to_dict("records"):
+            participant_id = trial["participant_id"]
+            condition_name = trial["condition_name"]
+            difficulty_level = int(trial["difficulty_level"])
+            partition = "development" if participant_id in development else "reserved"
+            g = trial_rows(grabs, trial).sort_values(["grab_start_seconds", "hand"], kind="stable").reset_index(drop=True)
+            v = trial_rows(visits, trial).sort_values(["list_visit_start_seconds", "list_visit_end_seconds"]).reset_index(drop=True)
+            q = trial_rows(qc, trial).iloc[0]
+            trace, attempts = session_trace(trial, g, v, q, raw_root, catalogue, settings,
+                                            reach_method, partition, display_seconds)
+            relative = Path(participant_id) / condition_name / f"Level_{difficulty_level}"
+            directory = output / relative
+            files = render(trace, directory, combined)
+            trace_path = directory / "trace.json"
+            trace_path.write_text(json.dumps(trace, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+            detail = trace["detail"]
+            status = "Available" if detail is not None else "Unavailable"
+            summaries.append({"participant_id": participant_id, "status": status, "partition": partition,
+                              "condition": condition_name, "level": difficulty_level,
+                              "grab_number": trace["grab_number"], "trace_sha256": digest(trace_path),
+                              "attempts": attempts, "session_window": trace["session_window"],
+                              "directory": relative.as_posix(), "files": [*files, "trace.json"],
+                              "session_figures_available": trace["session_window"] is not None})
+            notes.append(f"- {participant_id}: {condition_name}, difficulty {difficulty_level} "
+                         f"({partition}); detailed interaction {status.lower()}.")
+            window = trace["session_window"]
+            if window is not None:
+                lo, hi = window["bounds_seconds"]
+                notes.append(f"Displayed period: {hi-lo:.2f} s; source: {window['source']}; "
+                             f"90-second duration verified: {window['nominal_90s_verified']}.")
+            if detail is None:
+                notes.append("Interaction detail unavailable: " + "; ".join(attempts))
             notes.extend(["", "| Measurement | Value | Unit |", "|---|---:|---|"])
             for key, label, unit, *_ in descriptive.FEATURES:
-                notes.append(f'| {label} | {finite_number(chosen["trial"][key])} | {unit} |')
-            e = d["events"]
-            notes.extend(["", f'Interaction: locating {e["first_target_focus"]-e["search_start"]:.3f} s; '
-                          f'non-task focus {d["non_task_seconds"]:.3f} s; '
-                          f'head rotation {d["head_rotation_degrees"]:.3f}°; '
-                          f'reaching {e["grab_start"]-e["reach_start"]:.3f} s; '
-                          f'path {d["path_length_m"]:.4f} m; endpoint distance '
-                          f'{d["endpoint_distance_m"]:.4f} m; ratio {d["reach_path_ratio"]:.4f}.', ""])
-            print(f"Worked example: {participant}", flush=True)
+                notes.append(f'| {label} | {finite_number(trace["trial"][key])} | {unit} |')
+            if detail is not None:
+                e = detail["events"]
+                notes.extend(["", f'Interaction {trace["grab_number"]}: locating {e["first_target_focus"]-e["search_start"]:.3f} s; '
+                              f'non-task focus {detail["non_task_seconds"]:.3f} s; '
+                              f'head rotation {detail["head_rotation_degrees"]:.3f}°; '
+                              f'reaching {e["grab_start"]-e["reach_start"]:.3f} s; '
+                              f'path {detail["path_length_m"]:.4f} m; endpoint distance '
+                              f'{detail["endpoint_distance_m"]:.4f} m; ratio {detail["reach_path_ratio"]:.4f}.'])
+            notes.append("")
+            print(f"Worked example: {relative.as_posix()} ({status})", flush=True)
     (output / "figure_captions.md").write_text("\n".join(notes)+"\n", encoding="utf-8")
     (output / "worked_example_manifest.json").write_text(json.dumps({
         "trial_features_sha256": source_hash, "split_sha256": split_hash,
-        "grab_audit_sha256": digest(grab_path), "list_audit_sha256": digest(visit_path),
+        "grab_audit_sha256": digest(grab_path), "list_audit_sha256": digest(visit_path), "qc_sha256": digest(qc_path),
         "extraction_settings": manifest["extraction_settings"], "reach_method": reach_method, "extraction_code_sha256": manifest["code_sha256"],
-        "plot_code_sha256": digest(__file__), "selection": "Visual first; level nearest 2; nearest median search among eligible grabs",
-        "preview_participant": participant, "preview_condition": condition, "preview_level": level, "display_seconds": display_seconds, "figure_files": [name for name, _ in FIGURES], "summary_file": "session_measurements.pdf", "examples": summaries}, indent=2, allow_nan=False)+"\n", encoding="utf-8")
-    print(f'Generated {sum(r["status"] == "Available" for r in summaries)}/{len(summaries)} worked examples.')
-    if condition is not None and not any(r["status"] == "Available" for r in summaries):
-        raise ValueError("Selected session has no eligible interaction in the display period.")
+        "plot_code_sha256": digest(__file__), "selection": "One per session; nearest session median search among eligible grabs",
+        "preview_participant": participant, "preview_condition": condition, "preview_level": level, "display_seconds": display_seconds,
+        "intended_use": "descriptive illustration only; reserved sessions not for method selection", "figure_files": [name for name, _ in FIGURES], "summary_file": "session_measurements.pdf", "examples": summaries}, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+    print(f'Generated {len(summaries)} session folders; '
+          f'{sum(r["session_figures_available"] for r in summaries)} with session figures; '
+          f'{sum(r["status"] == "Available" for r in summaries)} with detailed interactions.')
 
 
 def main():

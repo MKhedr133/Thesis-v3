@@ -1,9 +1,13 @@
 """Focused synthetic tests for the worked-example renderer and selection."""
+import contextlib
 import importlib
+import io
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -153,6 +157,149 @@ class WorkedExamplesTests(unittest.TestCase):
         finally:
             worked.plt.close(fig)
         self.assertEqual(worked.finite_number(None), "Unavailable")
+
+    def test_batch_has_all_384_unique_session_directories(self):
+        # Exercise the real traversal, filtering, trace and manifest writer.
+        # Stub expensive raw replay/rendering; those are tested separately.
+        participants = [f"P{i:02}" for i in range(1, 33)]
+        trials = pd.DataFrame([
+            dict(participant_id=p, session_id="S001", source_tracker_csv_filename=f"T{j*4+l+1:03}.csv",
+                 condition_name=c, difficulty_level=l, trial_order=j*4+l+1,
+                 recorded_difficulty_code=(0, 2, 6, 10)[l],
+                 **{key: np.nan for key in worked.extractor.FEATURE_ORDER})
+            for p in participants for j, c in enumerate(worked.descriptive.CONDITIONS)
+            for l in range(4)])
+        train = trials[trials.participant_id.isin(participants[:26])]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            measurement = root / "measurements"
+            measurement.mkdir()
+            cat = root / "catalogue.txt"
+            cat.write_text("test")
+            split = root / "split.csv"
+            (root / "sensitivity_manifest.json").write_text(json.dumps({"threshold_selected": True}))
+            settings = worked.core.ExtractionSettings()
+            from dataclasses import asdict
+            manifest = {"extraction_settings": asdict(settings), "grab_count": 0,
+                        "input_sha256": {"correct_lists": worked.digest(cat)},
+                        "code_sha256": {Path(m.__file__).name: worked.digest(m.__file__)
+                                        for m in (worked.core, worked.extractor)}}
+            pd.DataFrame(columns=worked.KEY + worked.GRAB_FIELDS).to_csv(
+                measurement / "product_grab_events.csv", index=False)
+            pd.DataFrame(columns=worked.KEY + worked.LIST_FIELDS).to_csv(
+                measurement / "shopping_list_visits.csv", index=False)
+            qc = trials[worked.KEY].assign(tracker_loaded=False, real_product_grab_count=np.nan)
+            qc.to_csv(measurement / "feature_extraction_qc.csv", index=False)
+
+            def render_stub(trace, directory, combined):
+                directory.mkdir(parents=True)
+                return []
+
+            output = root / "worked"
+            with (patch.object(worked.descriptive, "load_trials", return_value=(trials, "source", manifest)),
+                  patch.object(worked.descriptive, "training_trials", return_value=(train, "split")),
+                  patch.object(worked.core, "parse_correct_lists"),
+                  patch.object(worked, "render", side_effect=render_stub),
+                  contextlib.redirect_stdout(io.StringIO())):
+                worked.run(measurement, root, split, root, cat, output)
+                with self.assertRaisesRegex(ValueError, "development participant"):
+                    worked.run(measurement, root, split, root, cat, root/"preview", participant="P32")
+            examples = json.loads((output / "worked_example_manifest.json").read_text())["examples"]
+            expected = {f"{p}/{c}/Level_{l}" for p in participants
+                        for c in worked.descriptive.CONDITIONS for l in range(4)}
+            self.assertEqual(len(examples), 384)
+            self.assertEqual({r["directory"] for r in examples}, expected)
+            self.assertEqual(sum(r["partition"] == "development" for r in examples), 312)
+            self.assertEqual(sum(r["partition"] == "reserved" for r in examples), 72)
+            self.assertTrue(all(r["status"] == "Unavailable" for r in examples))
+            for r in examples:
+                trace = json.loads((output / r["directory"] / "trace.json").read_text())
+                self.assertEqual(trace["trial"]["participant_id"], r["participant_id"])
+                self.assertEqual(trace["trial"]["condition_name"], r["condition"])
+                self.assertEqual(trace["trial"]["difficulty_level"], r["level"])
+
+    def test_real_extraction_and_render_without_grabs(self):
+        # Real detector, saved FE-04 audit tables and raw replay (not a mock).
+        # The cart is actually recorded here; no valid grabs does not erase it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            performance = root / "performance.csv"
+            performance.write_text(
+                "participant;session;trial;group;condition;trial2;level3;language;performance\n"
+                "P1;S001;T001;Young;Visual;T1;0;EN;0\n", encoding="utf-8")
+            lists = root / "CorrectLists.txt"
+            lists.write_text("\n".join(f"correctLists.level{k}.{lang} = {{'Apple', 'Bread'}};"
+                             for k in (0, 2, 6, 10) for lang in ("EN", "NL")), encoding="utf-8")
+            raw = root / "raw"
+            trackers = raw / "P1" / "P01_HMD_Data" / "P01" / "S001" / "trackers"
+            trackers.mkdir(parents=True)
+            times = np.arange(301) / 100
+            tracker = pd.DataFrame({"time": times, "enableBlackout": False,
+                                    "focus_object_name": np.where(times < 1., "shopping_basket", "Tablet"),
+                                    "focus_object_tag": np.where(times < 1., "Cart", "Tablet"),
+                                    "is_grabbing_right": False, "is_grabbing_left": False,
+                                    "grabbed_object_right": "noObjectGrabbed",
+                                    "grabbed_object_left": "noObjectGrabbed",
+                                    "hmd_rot_w": 1., "hmd_rot_x": 0., "hmd_rot_y": 0., "hmd_rot_z": 0.})
+            tracker.to_csv(trackers / "data_collector_vr_sample_T001.csv", index=False)
+            out = root / "measurements"
+            worked.extractor.run_extraction(performance, raw, lists, out, all_grabs=True)
+            trial = pd.read_csv(out / "trial_features.csv").iloc[0].to_dict()
+            grabs = pd.read_csv(out / "product_grab_events.csv")
+            visits = pd.read_csv(out / "shopping_list_visits.csv")
+            qc = pd.read_csv(out / "feature_extraction_qc.csv").iloc[0]
+            self.assertEqual(len(grabs), 0)
+            trace, reasons = worked.session_trace(trial, grabs, visits, qc, raw,
+                worked.core.parse_correct_lists(lists), worked.core.ExtractionSettings(),
+                "raw", "development", None)
+            self.assertIsNone(trace["detail"])
+            self.assertIn("No eligible grab in this session.", reasons)
+            self.assertTrue(any(row[2] == "Shopping cart" for row in trace["session_focus"]))
+            with PdfPages(root / "all.pdf") as combined:
+                directory = root / "P01" / "Visual" / "Level_0"
+                files = worked.render(trace, directory, combined)
+                self.assertEqual(combined.get_pagecount(), 2)
+            self.assertEqual(set(files), {"session_measurements.pdf", "worked_example_all.pdf",
+                                          "01_session_focus.pdf", "02_session_activities.pdf"})
+            self.assertEqual({p.name for p in directory.glob("*.pdf")}, set(files))
+            self.assertTrue(all((directory / f).read_bytes().startswith(b"%PDF") for f in files))
+
+            # Replay a different tracker with actual eligible product interaction.
+            time = np.arange(501) / 100
+            starts = [.8, 1.6, 2.4, 3.2, 4.]
+            names = ["Apple", "Pear", "Apple", "Bread", "Pear"]
+            segments = [(time >= t) & (time < t+.25) for t in starts]
+            focus = [(time >= t-.3-1e-9) & (time < t+.25) for t in starts[:-1]]
+            focus.insert(0, time < .2)
+            focus.insert(1, (time >= 1.12) & (time < 1.20))
+            delta = sum(np.clip(time-(t-.29), 0, .29) for t in starts)
+            tracker = pd.DataFrame({
+                "time": time, "enableBlackout": False,
+                "focus_object_name": np.select(focus, ["Tablet", "Tablet", *names[:-1]], default="Side R"),
+                "focus_object_tag": np.select(focus[:2], ["Tablet", "Tablet"], default="MainShelf"),
+                "is_grabbing_right": np.logical_or.reduce(segments),
+                "grabbed_object_right": np.select(segments, names, default="noObjectGrabbed"),
+                "is_grabbing_left": False, "grabbed_object_left": "noObjectGrabbed",
+                "right_pos_x": delta, "right_pos_y": 0., "right_pos_z": 0.,
+                "hmd_rot_w": 1., "hmd_rot_x": 0., "hmd_rot_y": 0., "hmd_rot_z": 0.})
+            tracker.to_csv(trackers / "data_collector_vr_sample_T001.csv", index=False)
+            out = root / "measurements_available"
+            worked.extractor.run_extraction(performance, raw, lists, out,
+                                            all_grabs=True, reach_method="bridge_zero_20ms")
+            trial = pd.read_csv(out / "trial_features.csv").iloc[0].to_dict()
+            grabs = pd.read_csv(out / "product_grab_events.csv", float_precision="round_trip")
+            visits = pd.read_csv(out / "shopping_list_visits.csv", float_precision="round_trip")
+            qc = pd.read_csv(out / "feature_extraction_qc.csv").iloc[0]
+            trace, _ = worked.session_trace(trial, grabs, visits, qc, raw,
+                worked.core.parse_correct_lists(lists), worked.core.ExtractionSettings(),
+                "bridge_zero_20ms", "development", None)
+            self.assertIsNotNone(trace["detail"])
+            self.assertEqual(trace["grab_number"], worked.eligible_grabs(
+                grabs, visits, trial["median_product_search_duration_seconds"])[0]+1)
+            with PdfPages(root / "available.pdf") as combined:
+                files = worked.render(trace, root/"available"/"P01"/"Visual"/"Level_0", combined)
+                self.assertEqual(combined.get_pagecount(), 4)
+            self.assertEqual(len(files), 6)
 
 
 if __name__ == "__main__":
