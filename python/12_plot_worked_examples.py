@@ -88,7 +88,7 @@ def assert_events(actual, saved, fields):
                                   check_dtype=False, check_exact=False, atol=1e-9, rtol=0)
 
 
-def reproduce(trial, saved_grabs, saved_visits, raw_root, catalogue, settings):
+def reproduce(trial, saved_grabs, saved_visits, raw_root, catalogue, settings, reach_method="raw"):
     """Read one tracker and reuse the exact maintained detection and aggregation functions."""
     meta = dict(trial)
     meta["difficulty_level"] = int(trial["recorded_difficulty_code"])
@@ -108,7 +108,7 @@ def reproduce(trial, saved_grabs, saved_visits, raw_root, catalogue, settings):
     reaches = core._detect_reach_intervals_with_cache(
         tracker, events, core.ReachDetectionConfig(settings.reach_floor_m_s,
         settings.reach_peak_fraction, settings.reach_sustained_s),
-        search_intervals=searches, cache=cache, all_grabs=True).intervals
+        search_intervals=searches, cache=cache, all_grabs=True, reach_method=reach_method).intervals
     grabs = core._build_product_grab_features_with_cache(
         meta, events, searches, reaches, tracker, cache=cache, all_grabs=True,
         minimum_straight_distance_meters=settings.path_displacement_m).table
@@ -186,19 +186,30 @@ FOCUS_COLOURS = {
 SHELF_NAMES = {"mainshelf", "main shelf", "first shelf", "second shelf",
                "third shelf", "fourth shelf", "shelf"}
 CART_NAMES = {"cart", "shopping_basket", "basket", "shopping cart", "shopping basket"}
+# Additional product identities verified in recorded focus names. This is a
+# display-only inventory, not an extension of the shopping-list catalogue.
+DISPLAY_PRODUCTS = {
+    "blue yogurt cup", "brown sandwich", "orange santa bottle", "red chips can",
+    "red peanut butter jar", "white milk carton", "yellow lemon", "blue pizza dough roll",
+}
 
 
 def display_focus_category(episode, catalogue, grabbed_products):
     """Visual classification only; never use the shared MainShelf tag as a shelf label."""
     name = core._focus_name_key(episode.canonical_focus_name)
+    raw_name = core._focus_name_key(episode.raw_focus_name)
     tag = core._focus_name_key(episode.cleaned_focus_tag)
+    raw_tag = core._focus_name_key(episode.raw_focus_tag)
     if core._is_explicitly_irrelevant_focus(episode):
         return "Non-task objects"
     if core.detect_list_visits([episode]):
         return "Shopping list"
-    if name in CART_NAMES or tag in CART_NAMES:
+    # Check the original engine labels too; the catalogue may canonicalise a
+    # name. Exact matching avoids classifying an NPC cart as the shopping cart.
+    if CART_NAMES.intersection((name, raw_name, tag, raw_tag)):
         return "Shopping cart"
-    if catalogue.canonicalize(name) in catalogue.all_canonical_products or name in grabbed_products:
+    if (catalogue.canonicalize(name) in catalogue.all_canonical_products
+            or name in grabbed_products or raw_name in DISPLAY_PRODUCTS):
         return "Products"
     if name in SHELF_NAMES:
         return "Shelves"
@@ -285,15 +296,21 @@ def trial_clock(trace):
 TIME_LABEL = "Session time (s)"
 
 
-def number_events(ax, times, y, duration, *, selected=None, colour="#333333"):
-    """Label chronological events where space permits, never shift event positions."""
-    last = -np.inf
+def number_events(ax, times, y, duration):
+    """Number all visible grabs in order, staggering only crowded labels."""
+    last = []
     for i, t in enumerate(times, 1):
-        if selected is not None and i != selected and abs(t-times[selected-1]) < .037*duration:
+        if not 0 <= t <= duration:
             continue
-        if i == selected or (t-last >= .037*duration and t <= .99*duration):
-            ax.text(t, y, str(i), ha="center", va="center", fontsize=7, color=colour)
-            last = t
+        row = next((j for j, previous in enumerate(last)
+                    if t - previous >= .037 * duration), len(last))
+        if row == len(last):
+            last.append(t)
+        else:
+            last[row] = t
+        ax.text(t, y - .20 * row, str(i), ha="center", va="center",
+                fontsize=7, color="#333333")
+    return max(0, len(last) - 1)
 
 
 def focus_strip(ax, trace, origin, lo, hi, y, *, target=None):
@@ -343,24 +360,68 @@ def lanes(ax, grabs, origin, lo, hi):
     ax.set_axisbelow(True)
 
 
-def timeline(trace):
-    g = pd.DataFrame(trace["grabs"])
-    origin,finish = trace["session_window"]["bounds_seconds"]
+def session_axes(trace, height):
+    origin, finish = trace["session_window"]["bounds_seconds"]
     duration = finish-origin
-    offset,e = trial_clock(trace)
-    fig,ax = figure(2.85)
-    ax.axvspan(offset,e["grab_start"],facecolor="#DCEAF3",alpha=.55,zorder=0,
-               edgecolor="#0072B2",linestyle="--",linewidth=1.1)
-    focus_strip(ax,trace,origin,0,duration,3)
-    lanes(ax,g,origin,0,duration)
-    starts = g.grab_start_seconds.to_numpy()-origin
-    number_events(ax,starts,-.28,duration,selected=trace["grab_number"])
-    ax.set(xlim=(0,duration),xlabel=TIME_LABEL)
-    if trace["session_window"]["nominal_90s_verified"]:
+    offset, events = trial_clock(trace)
+    fig, ax = figure(height)
+    ax.axvspan(events["search_start"], events["grab_start"], facecolor="#DCEAF3",
+               edgecolor="#0072B2", alpha=.55, linestyle="--", linewidth=1.1, zorder=0)
+    ax.set(xlim=(0, duration), xlabel=TIME_LABEL)
+    if np.isclose(duration, 90.):
         ax.set_xticks(np.arange(0,91,15))
-    ax.legend(handles=focus_key()+[Patch(facecolor="#DCEAF3",edgecolor="#0072B2",
-              linestyle="--",label="Selected interaction")],frameon=False,ncol=4,fontsize=8,
-              loc="lower center",bbox_to_anchor=(.5,1.015),columnspacing=1.0)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    ax.grid(axis="x", color="#E5E7EB", lw=.5)
+    ax.set_axisbelow(True)
+    return fig, ax, origin, duration
+
+
+def selection_patch(label="Selected interaction"):
+    return Patch(facecolor="#DCEAF3", edgecolor="#0072B2", linestyle="--",
+                 label=label)
+
+
+def timeline(trace):
+    """Separate rows for recorded focus, with no shopping activity overlay."""
+    fig, ax, origin, duration = session_axes(trace, 3.2)
+    categories = list(FOCUS_COLOURS)
+    for i, category in enumerate(categories):
+        spans = [(max(a-origin,0), min(b-origin,duration)-max(a-origin,0))
+                 for a,b,cat,_ in trace["session_focus"] if cat == category
+                 and min(b-origin,duration)>max(a-origin,0)]
+        if spans:
+            ax.broken_barh(spans,(i-.24,.48),facecolors=FOCUS_COLOURS[category],linewidths=0)
+    ax.set(yticks=range(len(categories)), yticklabels=categories,
+           ylim=(len(categories)-.5,-.5))
+    ax.legend(handles=[selection_patch()], frameon=False, loc="lower right",
+              bbox_to_anchor=(1,1.01), fontsize=8)
+    return fig
+
+
+def activities(trace):
+    fig, ax, origin, duration = session_axes(trace, 2.8)
+    grabs = pd.DataFrame(trace["grabs"])
+    for y, start, end, colour in (
+        (2,"search_start_seconds","first_target_focus_seconds",COLOURS["Search"]),
+        (1,"reach_start_seconds","grab_start_seconds",COLOURS["Reach"]),
+        (0,"grab_start_seconds","grab_release_seconds","#6B7280")):
+        for a,b in zip(grabs[start],grabs[end]):
+            if pd.notna(a) and pd.notna(b):
+                a,b=max(a-origin,0),min(b-origin,duration)
+                if b>a:
+                    ax.broken_barh([(a,b-a)],(y-.22,.44),facecolors=colour)
+    starts = grabs.grab_start_seconds.to_numpy()-origin
+    for t in starts:
+        if 0 <= t <= duration:
+            ax.plot(t,0,"o",color="#222222",markersize=3.5,zorder=5)
+    extra_rows = number_events(ax, starts, -.35, duration)
+    ax.set(yticks=[0,1,2], yticklabels=["Holding a product","Reaching for a product","Locating a product"],
+           ylim=(-.55 - .20 * extra_rows,2.55))
+    ax.legend(handles=[Line2D([0],[0],marker="o",ls="none",color="#222222",
+                              label="Grab start (numbered in order)"),
+                       selection_patch(f'Grab {trace["grab_number"]}: interaction shown in detail')],
+              frameon=False,ncol=2,loc="lower right",bbox_to_anchor=(1,1.01),fontsize=8)
     return fig
 
 
@@ -395,48 +456,33 @@ def selected_visit(trace):
 
 
 def zoom(trace):
-    """Focus and event lanes above the controller signal on an identical time axis."""
+    """Show the recorded controller speed and the selected reaching interval."""
     d = trace["detail"]
-    fig,(ax,speed) = plt.subplots(2,1,figsize=(7.1,4.7),sharex=True,
-                                 layout="constrained",gridspec_kw={"height_ratios":[1.1,1]})
-    offset,e = interaction_axes(trace,ax)
-    origin = trace["session_window"]["bounds_seconds"][0]
-    target = d["target_product"]
-    focus_strip(ax,trace,origin,offset,e["grab_start"],3,target=target)
-    g = pd.DataFrame(trace["grabs"])
-    selected = g.iloc[[trace["grab_number"]-1]]
-    # Only the selected search and reach belong to the detailed lanes;
-    # all grabs in the visible interval remain identifiable.
-    lanes(ax,selected,origin,offset,e["grab_start"])
-    starts = g.grab_start_seconds.to_numpy()-origin
-    for t in np.unique(starts):
-        if offset-1e-9 <= t <= e["grab_start"]+1e-9:
-            numbers = np.flatnonzero(starts == t)+1
-            ax.plot(t,0,"o",color="#222222",markersize=4,zorder=5)
-            ax.text(t,-.28,", ".join(map(str,numbers)),ha="center",va="center",fontsize=8)
-    guides(ax,e,tuple(EVENT_STYLES))
-    ax.set_xlabel("")
-    ax.tick_params(axis="x",bottom=False,labelbottom=False)
-    ax.spines["bottom"].set_visible(False)
-    ax.legend(handles=focus_key(target=True),frameon=False,ncol=4,fontsize=8,
-              loc="lower center",bbox_to_anchor=(.5,1.015),columnspacing=1.0)
-
-    s = np.asarray(d["hand_speed"],dtype=float)
-    times = s[:,0]+offset
-    before = times < e["search_start"]
-    speed.axvspan(e["reach_start"],e["grab_start"],color=COLOURS["Reach"],alpha=.12)
-    speed.plot(times,np.where(before,s[:,1],np.nan),color="#9CA3AF",lw=1.05)
-    speed.plot(times,np.where(~before,s[:,1],np.nan),color=COLOURS["Reach"],lw=1.1)
-    speed.hlines(d["speed_threshold_m_s"],e["search_start"],e["grab_start"],
-                 color="#B87516",linestyles="--",lw=1.1)
-    guides(speed,e,tuple(EVENT_STYLES))
-    speed.set(ylabel="Controller speed (m/s)",xlabel=TIME_LABEL,ylim=(0,None))
-    panel(speed)
-    handles = [Line2D([0],[0],color=c,ls=ls,label=label) for label,c,ls in EVENT_STYLES.values()]
-    handles.append(Line2D([0],[0],color="#B87516",ls="--",label="Speed threshold"))
-    # Shared event key below the plot; no arrows or event text over the data.
-    speed.legend(handles=handles,frameon=False,ncol=3,fontsize=8,loc="upper center",
-                 bbox_to_anchor=(.5,-.32),columnspacing=1.1)
+    fig, ax = figure(3.8)
+    offset, e = interaction_axes(trace, ax)
+    ax.set_title(f'Grab {trace["grab_number"]}: {d["target_product"]} ({d["hand"]} controller)',
+                 loc="left")
+    s = np.asarray(d["hand_speed"], dtype=float)
+    reach_duration = e["grab_start"] - e["reach_start"]
+    reach = ax.axvspan(e["reach_start"], e["grab_start"], facecolor=COLOURS["Reach"],
+                      edgecolor=COLOURS["Reach"], alpha=.12,
+                      label=f"Reaching ({reach_duration:.2f} s)")
+    ax.plot(s[:, 0] + offset, s[:, 1], color="#343E4C", lw=1.1)
+    threshold = d["speed_threshold_m_s"]
+    ax.hlines(threshold, e["search_start"], e["grab_start"],
+              color="#B87516", linestyles="--", lw=1.1)
+    guides(ax, e, tuple(EVENT_STYLES))
+    ax.set(ylabel="Controller speed (m/s)", ylim=(0, None))
+    panel(ax)
+    # Matplotlib fills legend columns first: reach/threshold, search/reach start,
+    # first valid focus/grab. The event boundaries remain at their recorded times.
+    handles = [reach, Line2D([0], [0], color="#B87516", ls="--",
+                             label=f"Speed threshold ({threshold:.3f} m/s)")]
+    for key in ("search_start", "reach_start", "first_target_focus", "grab_start"):
+        label, colour, style = EVENT_STYLES[key]
+        handles.append(Line2D([0], [0], color=colour, ls=style, label=label))
+    ax.legend(handles=handles, frameon=False, ncol=3, fontsize=8,
+              loc="upper center", bbox_to_anchor=(.5, -.22), columnspacing=1.1)
     return fig
 
 
@@ -493,9 +539,10 @@ def trial_summary(trace):
 
 
 FIGURES = (
-    ("01_shopping_session.pdf", timeline),
-    ("02_selected_product_interaction.pdf", zoom),
-    ("03_controller_path.pdf", controller_path),
+    ("01_session_focus.pdf", timeline),
+    ("02_session_activities.pdf", activities),
+    ("03_selected_product_interaction.pdf", zoom),
+    ("04_controller_path.pdf", controller_path),
 )
 
 
@@ -523,7 +570,7 @@ def render(trace, directory, combined):
                 plt.close(fig)
 
 
-def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, output, *, participant=None):
+def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, output, *, participant=None, condition=None, level=None, display_seconds=None):
     if output.exists():
         raise FileExistsError("Choose a new worked-example directory.")
     data, source_hash, manifest = descriptive.load_trials(measurements / "trial_features.csv")
@@ -533,6 +580,7 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
     train, split_hash = descriptive.training_trials(data, split_path,
         sensitivity_dir / "sensitivity_manifest.json", manifest)
     settings = core.ExtractionSettings(**manifest["extraction_settings"])
+    reach_method = manifest.get("reach_method", "raw")
     if digest(correct_lists) != manifest["input_sha256"]["correct_lists"]:
         raise ValueError("Product catalogue differs from final extraction.")
     for module in (core, extractor):
@@ -550,29 +598,29 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
         if participant not in set(train.participant_id):
             raise ValueError("A single-participant design preview must use a development participant ID.")
         data = data.loc[data.participant_id.eq(participant)]
+    if (condition is None) != (level is None) or (condition is not None and participant is None):
+        raise ValueError("Select participant, condition and difficulty together.")
+    if condition is not None:
+        data = data.loc[data.condition_name.eq(condition) & data.difficulty_level.eq(level)]
+        if len(data) != 1:
+            raise ValueError("Expected exactly one worked-example session.")
+    if display_seconds is not None and (not np.isfinite(display_seconds) or display_seconds <= 0):
+        raise ValueError("Display duration must be positive.")
     output.mkdir(parents=True)
     (output / "traces").mkdir()
     summaries = []
-    notes = ["# Worked examples", "", "One deterministic illustration per participant. "
-             "These figures explain extraction, not independently annotated events or model performance. "
-             "Session time starts at the first displayed sample. A contiguous screen-off period is used "
-             "when identifiable; otherwise the recorded span is shown. The duration and source are "
-             "recorded for each example; no unverified 90-second crop is applied. "
-             "Figure 01 shows the complete displayed period with the selected interaction highlighted. "
-             "Figure 02 combines recorded focus, locating and reaching intervals and controller speed. "
-             "The focus strip uses complete engine-labelled episodes; blank regions include unassigned "
-             "focus, unavailable or incomplete episodes and blackout. The visual categories use the "
-             "catalogue and recorded object labels; unknown objects remain unclassified. Only explicitly "
-             "classified non-task objects overlapping the locating interval contribute to the existing "
-             "non-task measurement. Dark blue indicates the subsequently grabbed product; the first valid "
-             "product focus boundary respects the existing minimum duration. Locating and reaching may "
-             "overlap. Grey speed precedes the search; green speed is within the detection window. "
-             "The threshold is applied from the start of search to the product grab. The start of "
-             "reaching is derived from the final qualifying sustained movement block. Figure 03 shows "
-             "the recorded 3-D controller path relative to its first valid reach position and the "
-             "straight line between recorded endpoints, not the product centre. Equal metric scales "
-             "are used. Session measurements are exported separately; numerical traces retain head "
-             "rotation and all existing measurements.", ""]
+    notes = ["# Worked example", "",
+             "Illustration of measurement extraction, not independently annotated events or model performance.",
+             f"Reach detector: {reach_method}.",
+             "Figures 01 and 02 share the same displayed session-time axis. "
+             "Focus rows show complete engine-labelled episodes; blank regions are unassigned, incomplete or unavailable. "
+             "Holding extends from a valid grab start to release; locating and reaching may overlap. "
+             "Figure 03 shows recorded controller speed, the speed threshold and the detected reaching interval, "
+             "with the start of search, first valid product focus, start of reaching and product grab marked. "
+             "The reach threshold is applied within the accepted search-to-grab window. "
+             "Isolated zero-speed samples can be bridged under the approved detector without changing coordinates or speeds. "
+             "Figure 04 uses equal metric scales and shows the recorded trajectory and endpoint chord. "
+             "Session measurement values are calculated from the entire recorded trial, not the display crop.", ""]
     development = set(train.participant_id)
     with PdfPages(output / "worked_examples_all.pdf") as combined:
         for participant, group in data.groupby("participant_id", sort=True):
@@ -586,8 +634,15 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
                     attempts.append([trial["condition_name"], trial["difficulty_level"], "No eligible grab"])
                     continue
                 meta, cache, episodes, vv, gg, raw_path = reproduce(
-                    trial, g, v, raw_root, catalogue, settings)
+                    trial, g, v, raw_root, catalogue, settings, reach_method)
                 window = active_recording(cache)
+                if display_seconds is not None:
+                    lo, hi = window["bounds_seconds"]
+                    if hi-lo < display_seconds-1e-9:
+                        raise ValueError("Recorded display window is shorter than requested.")
+                    window = {**window, "bounds_seconds": [lo,lo+display_seconds],
+                              "source": window["source"] + "; display crop",
+                              "display_crop_seconds": display_seconds}
                 focus, mapping = session_focus(episodes, catalogue, gg, cache)
                 for index in candidates:
                     try:
@@ -645,10 +700,12 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
     (output / "worked_example_manifest.json").write_text(json.dumps({
         "trial_features_sha256": source_hash, "split_sha256": split_hash,
         "grab_audit_sha256": digest(grab_path), "list_audit_sha256": digest(visit_path),
-        "extraction_settings": manifest["extraction_settings"], "extraction_code_sha256": manifest["code_sha256"],
+        "extraction_settings": manifest["extraction_settings"], "reach_method": reach_method, "extraction_code_sha256": manifest["code_sha256"],
         "plot_code_sha256": digest(__file__), "selection": "Visual first; level nearest 2; nearest median search among eligible grabs",
-        "preview_participant": participant, "figure_files": [name for name, _ in FIGURES], "summary_file": "session_measurements.pdf", "examples": summaries}, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+        "preview_participant": participant, "preview_condition": condition, "preview_level": level, "display_seconds": display_seconds, "figure_files": [name for name, _ in FIGURES], "summary_file": "session_measurements.pdf", "examples": summaries}, indent=2, allow_nan=False)+"\n", encoding="utf-8")
     print(f'Generated {sum(r["status"] == "Available" for r in summaries)}/{len(summaries)} worked examples.')
+    if condition is not None and not any(r["status"] == "Available" for r in summaries):
+        raise ValueError("Selected session has no eligible interaction in the display period.")
 
 
 def main():
@@ -656,10 +713,14 @@ def main():
     for name in ("measurements", "sensitivity-dir", "holdout-split", "raw-root", "correct-lists", "output-dir"):
         parser.add_argument("--"+name, type=Path, required=True)
     parser.add_argument("--participant", help="Render one development participant for design review (e.g. P01).")
+    parser.add_argument("--condition", choices=descriptive.CONDITIONS)
+    parser.add_argument("--level", type=int, choices=range(4))
+    parser.add_argument("--display-seconds", type=float)
     a = parser.parse_args()
     run(a.measurements, a.sensitivity_dir, a.holdout_split, a.raw_root, a.correct_lists, a.output_dir,
-        participant=a.participant)
+        participant=a.participant, condition=a.condition, level=a.level, display_seconds=a.display_seconds)
 
 
 if __name__ == "__main__":
     main()
+

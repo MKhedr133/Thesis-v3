@@ -3298,6 +3298,7 @@ def run_full_extraction(
     *,
     all_grabs: bool = False,
     settings: ExtractionSettings | None = None,
+    reach_method: str = "raw",
     on_extracted_trial: Callable[
         [Mapping[str, object], _TrialSignalCache, Sequence[FocusEpisode], Sequence[ListVisit], pd.DataFrame],
         None,
@@ -3313,6 +3314,8 @@ def run_full_extraction(
     tables without writing FE-01 files or figures. The descriptive opt-in
     broadens search and reach eligibility without changing the FE-01 default.
     """
+    if reach_method not in REACH_METHODS or (reach_method != "raw" and (not all_grabs or output_dir is not None)):
+        raise ValueError("Alternative reaching detection requires all-grab descriptive extraction.")
     if settings is not None and (not all_grabs or output_dir is not None):
         raise ValueError("Explicit settings require the all-grab descriptive extractor.")
     settings = settings or ExtractionSettings()
@@ -3457,7 +3460,7 @@ def run_full_extraction(
                     reach_config,
                     search_intervals=search_intervals,
                     cache=signal_cache,
-                    all_grabs=all_grabs,
+                    all_grabs=all_grabs, reach_method=reach_method,
                 )
                 reach_intervals = reach_result.intervals
                 for warning in reach_result.warnings:
@@ -3751,3 +3754,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

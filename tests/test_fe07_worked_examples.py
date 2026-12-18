@@ -34,8 +34,29 @@ class WorkedExamplesTests(unittest.TestCase):
             ("cube", "mainshelf", "Other / unclassified"), ("shopping_basket", "cart", "Shopping cart"),
             ("samsung_tab", "tablet", "Shopping list"), ("bodum", "mainshelf", "Non-task objects"),
             ("unlisted product", "mainshelf", "Products"),
+            ("Blue yogurt cup (3)", "Yoghurt", "Products"),
+            ("Brown sandwich", "MainShelf", "Products"),
+            ("Orange Santa bottle (4)", "Soda (Santa)", "Products"),
+            ("Red chips can", "Chips", "Products"),
+            ("Red peanut butter jar (3)", "Pindakaas (Peb)", "Products"),
+            ("White milk carton (5)", "Melk", "Products"),
+            ("Yellow lemon (1)", "Citroen", "Products"),
+            ("Blue pizza dough roll", "Dough", "Products"),
+            ("shopping_basket (2)", "MainShelf", "Shopping cart"),
+            ("unidentified name", "Cart", "Shopping cart"),
+            ("NPC Alt Cart", "NPC", "Non-task objects"),
+            ("Cube (2)", "MainShelf", "Other / unclassified"),
+            ("destination outside", "untagged", "Other / unclassified"),
+            ("unknown object", "MainShelf", "Other / unclassified"),
         ]:
             self.assertEqual(worked.display_focus_category(episode(name, tag), catalogue, {"unlisted product"}), expected)
+        # A catalogue-normalised name must not hide an original cart label.
+        raw_cart = worked.core.FocusEpisode("different name", "shopping_basket",
+                                            "mainshelf", "MainShelf", 0., 1., 1.)
+        self.assertEqual(worked.display_focus_category(raw_cart, catalogue, set()), "Shopping cart")
+        raw_product = worked.core.FocusEpisode("different name", "Yellow lemon (1)",
+                                               "citroen", "Citroen", 0., 1., 1.)
+        self.assertEqual(worked.display_focus_category(raw_product, catalogue, set()), "Products")
         class Cache:
             def __init__(self, end):
                 self.times = np.arange(0., end+.01, .02)
@@ -60,14 +81,14 @@ class WorkedExamplesTests(unittest.TestCase):
                             "reach_start_seconds": 2.4},
                            {"grab_start_seconds": 6., "grab_release_seconds": 6.4,
                             "search_start_seconds": 4., "first_target_focus_seconds": 4.5,
-                            "reach_start_seconds": 5.}],
+                            "reach_start_seconds": 4.25}],
                  "visits": [{"list_visit_start_seconds": .2, "list_visit_end_seconds": 1.,
                              "list_visit_duration_seconds": .8, "is_initial_view": True},
                             {"list_visit_start_seconds": 3.5, "list_visit_end_seconds": 4.,
                              "list_visit_duration_seconds": .5, "is_initial_view": False}],
                  "detail": {"target_product": "apple", "hand": "right", "time_origin_seconds": 3.,
                             "events": {"search_start": 1., "first_target_focus": 1.5,
-                                       "reach_start": 2., "grab_start": 3.},
+                                       "reach_start": 1.25, "grab_start": 3.},
                             "focus": [[.5, 1., "List focus"], [1., 1.5, "Other focus"],
                                       [1.5, 3., "Target-labelled focus"]],
                             "head_rotation": [[1., 0.], [1.5, 10.]],
@@ -79,27 +100,39 @@ class WorkedExamplesTests(unittest.TestCase):
             root = Path(tmp)
             with PdfPages(root / "all.pdf") as combined:
                 worked.render(trace, root / "P01", combined)
-                self.assertEqual(combined.get_pagecount(), 3)
+                self.assertEqual(combined.get_pagecount(), 4)
             expected = {name for name, _ in worked.FIGURES} | {"worked_example_all.pdf", "session_measurements.pdf"}
             self.assertEqual({p.name for p in (root / "P01").glob("*.pdf")}, expected)
             self.assertTrue(all(p.read_bytes().startswith(b"%PDF") for p in (root / "P01").glob("*.pdf")))
         fig = worked.timeline(trace)
         try:
             self.assertEqual(fig.axes[0].get_xlabel(), worked.TIME_LABEL)
-            self.assertEqual(len(fig.axes[0].get_yticklabels()), 4)
+            self.assertEqual(len(fig.axes[0].get_yticklabels()), 6)
+        finally:
+            worked.plt.close(fig)
+        fig = worked.activities(trace)
+        try:
+            ax = fig.axes[0]
+            self.assertEqual([t.get_text() for t in ax.get_legend().texts],
+                             ["Grab start (numbered in order)", "Grab 2: interaction shown in detail"])
+            self.assertEqual([t.get_text() for t in ax.texts], ["1", "2"])
         finally:
             worked.plt.close(fig)
         fig = worked.zoom(trace)
         try:
-            self.assertEqual(len(fig.axes), 2)
-            ax, speed = fig.axes
+            self.assertEqual(len(fig.axes), 1)
+            speed = fig.axes[0]
             self.assertEqual(speed.get_xlabel(), worked.TIME_LABEL)
-            self.assertEqual(ax.get_xlim(), speed.get_xlim())
-            self.assertFalse(any(isinstance(t, worked.matplotlib.text.Annotation) for t in ax.texts))
             self.assertEqual(speed.get_ylabel(), "Controller speed (m/s)")
-            self.assertEqual(len(ax.get_yticklabels()), 4)
+            self.assertEqual(speed.get_title(loc="left"), "Grab 2: apple (right controller)")
             self.assertEqual({t.get_text() for t in speed.get_legend().texts},
-                             {v[0] for v in worked.EVENT_STYLES.values()} | {"Speed threshold"})
+                             {v[0] for v in worked.EVENT_STYLES.values()}
+                             | {"Speed threshold (0.050 m/s)", "Reaching (1.75 s)"})
+            np.testing.assert_allclose(speed.lines[0].get_ydata(), [0., .1, .5, .1])
+            np.testing.assert_allclose(speed.lines[0].get_xdata(), [3., 5., 5.5, 6.])
+            # Reaching may start before first valid product focus; no reordering.
+            np.testing.assert_allclose([line.get_xdata()[0] for line in speed.lines[1:]],
+                                       [4., 4.5, 4.25, 6.])
         finally:
             worked.plt.close(fig)
         fig = worked.controller_path(trace)
@@ -124,3 +157,4 @@ class WorkedExamplesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

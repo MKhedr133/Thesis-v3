@@ -145,6 +145,7 @@ def run_extraction(
     *, mental_demand: Path | None = None, limit: int | None = None,
     worked_example: tuple[str, str, str, int] | None = None,
     all_grabs: bool = False, settings: fe01.ExtractionSettings | None = None,
+    reach_method: str = "raw",
 ) -> tuple[Path, ...]:
     """Write an isolated descriptive run. Never overwrite an earlier run."""
     output_dir = Path(output_dir)
@@ -174,7 +175,7 @@ def run_extraction(
     result = fe01.run_full_extraction(
         performance, raw_root, correct_lists, None, limit=limit,
         mental_demand_path=mental_demand, all_grabs=all_grabs,
-        settings=settings, on_extracted_trial=collect,
+        settings=settings, reach_method=reach_method, on_extracted_trial=collect,
     )
     if worked_example is not None and trace is None:
         raise ValueError("No processed trial matched the worked example selector.")
@@ -215,6 +216,7 @@ def run_extraction(
         "settings_status": ("explicit_settings_detector_validation_not_established"
                             if settings is not None else "historical_settings_not_scientifically_validated"),
         "extraction_settings": asdict(configuration),
+        "reach_method": reach_method,
         "recorded_code_to_study_level": STUDY_LEVEL,
         "grab_settings": fe01.GrabDetectionConfig(configuration.grab_duration_s,
                                                     configuration.grab_merge_s)._asdict(),
@@ -272,6 +274,7 @@ def main(argv=None) -> int:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--settings", type=Path,
                         help="Complete nine-field extraction configuration JSON; requires --all-grabs.")
+    parser.add_argument("--reach-method", choices=("raw", "bridge_zero_20ms"), default="raw")
     parser.add_argument("--all-grabs", action="store_true",
                         help="Include repeat and off-list grabs in descriptive search and reach measures.")
     parser.add_argument("--worked-example", nargs=4, metavar=("PARTICIPANT", "SESSION", "TRACKER", "GRAB_NUMBER"),
@@ -293,7 +296,7 @@ def main(argv=None) -> int:
         settings = fe01.ExtractionSettings(**values)
     files = run_extraction(args.performance, args.raw_root, args.correct_lists, args.output_dir,
                            mental_demand=args.mental_demand, limit=args.limit, worked_example=selector,
-                           all_grabs=args.all_grabs, settings=settings)
+                           all_grabs=args.all_grabs, settings=settings, reach_method=args.reach_method)
     for path in files:
         print(path)
     return 0
@@ -301,3 +304,4 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
