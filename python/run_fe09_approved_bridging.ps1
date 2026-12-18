@@ -18,7 +18,7 @@ try {
     $thresholds = Join-Path $OutputRoot 'thresholds'
     $measurements = Join-Path $OutputRoot 'measurements'
     $difficulty = Join-Path $OutputRoot 'difficulty_plots'
-    $worked = Join-Path $OutputRoot 'worked_example'
+    $worked = Join-Path $OutputRoot 'worked_examples'
     $settings = Join-Path $thresholds 'selected_settings.json'
     $manifest = Join-Path $thresholds 'sensitivity_manifest.json'
     python -m unittest discover -s tests -p 'test_fe0*.py' -q
@@ -43,9 +43,8 @@ try {
         --holdout-split $HoldoutSplit --split-manifest $manifest
     if ($LASTEXITCODE -ne 0) { throw 'Development CSV and difficulty plotting failed.' }
     python python/12_plot_worked_examples.py --measurements $measurements --sensitivity-dir $thresholds `
-        --holdout-split $HoldoutSplit --raw-root $RawRoot --correct-lists $CorrectLists --output-dir $worked `
-        --participant P01 --condition Visual --level 2 --display-seconds 90
-    if ($LASTEXITCODE -ne 0) { throw 'Worked example failed; inspect the saved outputs.' }
+        --holdout-split $HoldoutSplit --raw-root $RawRoot --correct-lists $CorrectLists --output-dir $worked
+    if ($LASTEXITCODE -ne 0) { throw 'Worked example batch failed; inspect the saved outputs.' }
     Write-Host "FE-09 completed: $OutputRoot"
 }
 finally {
