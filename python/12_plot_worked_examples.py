@@ -186,19 +186,30 @@ FOCUS_COLOURS = {
 SHELF_NAMES = {"mainshelf", "main shelf", "first shelf", "second shelf",
                "third shelf", "fourth shelf", "shelf"}
 CART_NAMES = {"cart", "shopping_basket", "basket", "shopping cart", "shopping basket"}
+# Additional product identities verified in recorded focus names. This is a
+# display-only inventory, not an extension of the shopping-list catalogue.
+DISPLAY_PRODUCTS = {
+    "blue yogurt cup", "brown sandwich", "orange santa bottle", "red chips can",
+    "red peanut butter jar", "white milk carton", "yellow lemon", "blue pizza dough roll",
+}
 
 
 def display_focus_category(episode, catalogue, grabbed_products):
     """Visual classification only; never use the shared MainShelf tag as a shelf label."""
     name = core._focus_name_key(episode.canonical_focus_name)
+    raw_name = core._focus_name_key(episode.raw_focus_name)
     tag = core._focus_name_key(episode.cleaned_focus_tag)
+    raw_tag = core._focus_name_key(episode.raw_focus_tag)
     if core._is_explicitly_irrelevant_focus(episode):
         return "Non-task objects"
     if core.detect_list_visits([episode]):
         return "Shopping list"
-    if name in CART_NAMES or tag in CART_NAMES:
+    # Check the original engine labels too; the catalogue may canonicalise a
+    # name. Exact matching avoids classifying an NPC cart as the shopping cart.
+    if CART_NAMES.intersection((name, raw_name, tag, raw_tag)):
         return "Shopping cart"
-    if catalogue.canonicalize(name) in catalogue.all_canonical_products or name in grabbed_products:
+    if (catalogue.canonicalize(name) in catalogue.all_canonical_products
+            or name in grabbed_products or raw_name in DISPLAY_PRODUCTS):
         return "Products"
     if name in SHELF_NAMES:
         return "Shelves"
@@ -285,17 +296,21 @@ def trial_clock(trace):
 TIME_LABEL = "Session time (s)"
 
 
-def number_events(ax, times, y, duration, *, selected=None, colour="#333333"):
-    """Label chronological events where space permits, never shift event positions."""
-    last = -np.inf
+def number_events(ax, times, y, duration):
+    """Number all visible grabs in order, staggering only crowded labels."""
+    last = []
     for i, t in enumerate(times, 1):
         if not 0 <= t <= duration:
             continue
-        if selected is not None and i != selected and abs(t-times[selected-1]) < .037*duration:
-            continue
-        if i == selected or (t-last >= .037*duration and t <= .99*duration):
-            ax.text(t, y, str(i), ha="center", va="center", fontsize=7, color=colour)
-            last = t
+        row = next((j for j, previous in enumerate(last)
+                    if t - previous >= .037 * duration), len(last))
+        if row == len(last):
+            last.append(t)
+        else:
+            last[row] = t
+        ax.text(t, y - .20 * row, str(i), ha="center", va="center",
+                fontsize=7, color="#333333")
+    return max(0, len(last) - 1)
 
 
 def focus_strip(ax, trace, origin, lo, hi, y, *, target=None):
@@ -362,9 +377,9 @@ def session_axes(trace, height):
     return fig, ax, origin, duration
 
 
-def selection_patch():
+def selection_patch(label="Selected interaction"):
     return Patch(facecolor="#DCEAF3", edgecolor="#0072B2", linestyle="--",
-                 label="Selected interaction")
+                 label=label)
 
 
 def timeline(trace):
@@ -400,11 +415,12 @@ def activities(trace):
     for t in starts:
         if 0 <= t <= duration:
             ax.plot(t,0,"o",color="#222222",markersize=3.5,zorder=5)
-    number_events(ax,starts,-.35,duration,selected=trace["grab_number"])
+    extra_rows = number_events(ax, starts, -.35, duration)
     ax.set(yticks=[0,1,2], yticklabels=["Holding a product","Reaching for a product","Locating a product"],
-           ylim=(-.55,2.55))
+           ylim=(-.55 - .20 * extra_rows,2.55))
     ax.legend(handles=[Line2D([0],[0],marker="o",ls="none",color="#222222",
-                              label="Product grab"),selection_patch()],
+                              label="Grab start (numbered in order)"),
+                       selection_patch(f'Grab {trace["grab_number"]}: interaction shown in detail')],
               frameon=False,ncol=2,loc="lower right",bbox_to_anchor=(1,1.01),fontsize=8)
     return fig
 
@@ -440,52 +456,33 @@ def selected_visit(trace):
 
 
 def zoom(trace):
-    """Selected measurement intervals above the recorded controller speed."""
+    """Show the recorded controller speed and the selected reaching interval."""
     d = trace["detail"]
-    fig,(ax,speed) = plt.subplots(2,1,figsize=(7.1,4.7),sharex=True,
-                                 layout="constrained",gridspec_kw={"height_ratios":[1.1,1]})
-    offset,e = interaction_axes(trace,ax)
-    for a,b,category in d["focus"]:
-        if category == "Target-labelled focus":
-            y, colour = 3, "#00456C"
-            a,b = max(a+offset,e["search_start"]), min(b+offset,e["grab_start"])
-        elif category == "Non-task focus":
-            y, colour = 2, COLOURS["Non-task focus"]
-            a,b = max(a+offset,e["search_start"]), min(b+offset,e["first_target_focus"])
-        else:
-            continue
-        if b>a:
-            ax.broken_barh([(a,b-a)],(y-.23,.46),facecolors=colour)
-    for y,a,b,colour in (
-            (1,e["search_start"],e["first_target_focus"],COLOURS["Search"]),
-            (0,e["reach_start"],e["grab_start"],COLOURS["Reach"])):
-        if b>a:
-            ax.broken_barh([(a,b-a)],(y-.23,.46),facecolors=colour)
-    ax.set(yticks=[0,1,2,3], yticklabels=["Reaching for a product","Locating a product",
-           "Non-task focus during search","Target product focus"],ylim=(-.5,3.5))
-    ax.tick_params(axis="y",length=0)
-    ax.spines["left"].set_visible(False)
-    guides(ax,e,tuple(EVENT_STYLES))
-    ax.set_xlabel("")
-    ax.tick_params(axis="x",bottom=False,labelbottom=False)
-    ax.spines["bottom"].set_visible(False)
-
-    s = np.asarray(d["hand_speed"],dtype=float)
-    times = s[:,0]+offset
-    before = times < e["search_start"]
-    speed.axvspan(e["reach_start"],e["grab_start"],color=COLOURS["Reach"],alpha=.12)
-    speed.plot(times,np.where(before,s[:,1],np.nan),color="#9CA3AF",lw=1.05)
-    speed.plot(times,np.where(~before,s[:,1],np.nan),color=COLOURS["Reach"],lw=1.1)
-    speed.hlines(d["speed_threshold_m_s"],e["search_start"],e["grab_start"],
-                 color="#B87516",linestyles="--",lw=1.1)
-    guides(speed,e,tuple(EVENT_STYLES))
-    speed.set(ylabel="Controller speed (m/s)",xlabel=TIME_LABEL,ylim=(0,None))
-    panel(speed)
-    handles = [Line2D([0],[0],color=c,ls=ls,label=label) for label,c,ls in EVENT_STYLES.values()]
-    handles.append(Line2D([0],[0],color="#B87516",ls="--",label="Speed threshold"))
-    # Shared event key below the plot; no arrows or event text over the data.
-    speed.legend(handles=handles,frameon=False,ncol=3,fontsize=8,loc="upper center",
-                 bbox_to_anchor=(.5,-.32),columnspacing=1.1)
+    fig, ax = figure(3.8)
+    offset, e = interaction_axes(trace, ax)
+    ax.set_title(f'Grab {trace["grab_number"]}: {d["target_product"]} ({d["hand"]} controller)',
+                 loc="left")
+    s = np.asarray(d["hand_speed"], dtype=float)
+    reach_duration = e["grab_start"] - e["reach_start"]
+    reach = ax.axvspan(e["reach_start"], e["grab_start"], facecolor=COLOURS["Reach"],
+                      edgecolor=COLOURS["Reach"], alpha=.12,
+                      label=f"Reaching ({reach_duration:.2f} s)")
+    ax.plot(s[:, 0] + offset, s[:, 1], color="#343E4C", lw=1.1)
+    threshold = d["speed_threshold_m_s"]
+    ax.hlines(threshold, e["search_start"], e["grab_start"],
+              color="#B87516", linestyles="--", lw=1.1)
+    guides(ax, e, tuple(EVENT_STYLES))
+    ax.set(ylabel="Controller speed (m/s)", ylim=(0, None))
+    panel(ax)
+    # Matplotlib fills legend columns first: reach/threshold, search/reach start,
+    # first valid focus/grab. The event boundaries remain at their recorded times.
+    handles = [reach, Line2D([0], [0], color="#B87516", ls="--",
+                             label=f"Speed threshold ({threshold:.3f} m/s)")]
+    for key in ("search_start", "reach_start", "first_target_focus", "grab_start"):
+        label, colour, style = EVENT_STYLES[key]
+        handles.append(Line2D([0], [0], color=colour, ls=style, label=label))
+    ax.legend(handles=handles, frameon=False, ncol=3, fontsize=8,
+              loc="upper center", bbox_to_anchor=(.5, -.22), columnspacing=1.1)
     return fig
 
 
@@ -618,7 +615,8 @@ def run(measurements, sensitivity_dir, split_path, raw_root, correct_lists, outp
              "Figures 01 and 02 share the same displayed session-time axis. "
              "Focus rows show complete engine-labelled episodes; blank regions are unassigned, incomplete or unavailable. "
              "Holding extends from a valid grab start to release; locating and reaching may overlap. "
-             "Figure 03 shows target focus, non-task focus during search, locating and reaching against raw controller speed. "
+             "Figure 03 shows recorded controller speed, the speed threshold and the detected reaching interval, "
+             "with the start of search, first valid product focus, start of reaching and product grab marked. "
              "The reach threshold is applied within the accepted search-to-grab window. "
              "Isolated zero-speed samples can be bridged under the approved detector without changing coordinates or speeds. "
              "Figure 04 uses equal metric scales and shows the recorded trajectory and endpoint chord. "
