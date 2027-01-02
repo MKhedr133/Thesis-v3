@@ -2,91 +2,164 @@
 <html lang="en-GB">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Auditory shopping session | Review</title>
+<title>Shopping session review</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#eff4f4;color:#163839;font:18px/1.4 Arial,sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1180px;margin:auto;padding:24px}
-header,.pair,.row,.summary{display:flex;align-items:center;justify-content:space-between;gap:14px}
-h1,h2,p{margin:0}h1{font-size:30px}h2{font-size:23px}
-small,.hint{color:#466164;font-size:16px}
-section,.summary,details{margin-top:16px;background:white;border:1px solid #cfdddd;border-radius:14px;padding:20px 24px}
-.summary{background:#123f43;color:white;justify-content:space-around}
-.summary div{display:grid;gap:2px}.summary b{font-size:34px}.summary small{color:#d3edeb}
-.row{display:grid;grid-template-columns:30% 16% 1fr 13%;padding:11px 0;border-bottom:1px solid #dfe9e9}
+:root{--ink:#153638;--muted:#476461;--line:#d5e1dc;--teal:#00756b;--down:#346a9c;--up:#a94f16}
+body{margin:0;color:var(--ink);background:#edf3f1;font:17px/1.45 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1160px,96%);margin:5vh auto;background:white;border-radius:20px;box-shadow:0 12px 42px #103c3810;border:1px solid var(--line);overflow:hidden}
+header,.pair,.heading,.key,.scores,.endpoints{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{padding:24px 36px;background:#153b3c;color:white}
+h1,h2,p{margin:0}
+h1{font-size:25px;letter-spacing:-.6px}
+h2{font-size:21px;letter-spacing:-.4px}
+svg{display:block}
+header svg{color:#97e3cf}
+input,select{font:inherit;color:inherit;background:white;min-height:44px;padding:8px 12px;border:1px solid #879e98;border-radius:8px;max-width:100%}
+header select{background:#244a4b;border-color:#75908c;cursor:pointer}
+.panels{display:grid;grid-template-columns:39% 61%;padding:36px 0}
+section{padding:0 36px;min-width:0}
+section+section{border-left:1px solid var(--line)}
+.scores{margin:40px 0 0;align-items:start;gap:10px}
+.score{flex:1;display:grid;gap:8px;font-weight:600}
+.score b{font-size:54px;line-height:1.15;letter-spacing:-2px}
+.assigned{flex:.84}
+.predicted{color:var(--teal)}
+.scale{margin:63px 13px 0;height:40px;position:relative;border-top:3px solid #75908c}
+.tick{position:absolute;top:-7px;transform:translateX(-50%);text-align:center}
+.tick:before{content:"";display:block;width:2px;height:11px;background:var(--ink);margin:auto auto 9px}
+.marker{position:absolute;width:18px;height:18px;top:-10.5px;transform:translateX(-50%);border-radius:50%;border:3px solid var(--ink);background:white}
+#pin{background:var(--teal);border:2px solid white;box-shadow:0 0 0 1px var(--teal)}
+#pin:before{content:"";position:absolute;left:6px;bottom:15px;height:26px;border-left:2px solid var(--teal)}
+.endpoints{font-size:15px;color:var(--muted);margin-top:5px}
+.score span:before,.key span:before{content:"";display:inline-block;width:11px;height:11px;border:2px solid currentColor;border-radius:50%;vertical-align:0;margin-right:8px}
+.predicted span:before,.key span:before{background:currentColor}
+.key{font-size:15px;gap:16px}
+.key span:before{width:9px;height:9px;border-radius:2px;vertical-align:0}
+.up{color:var(--up)}.down{color:var(--down)}
+.row{display:grid;grid-template-columns:37% 1fr 72px;gap:12px;align-items:center;min-height:49px}
 .row strong{text-align:right}
-.track{height:20px;position:relative;background:#f1f5f6}
-.track:after{content:"";position:absolute;left:50%;height:100%;border-left:1px solid #324954}
-.bar{position:absolute;height:100%}
-.pos{background:#006b78;left:50%}.neg{background:#ac5916;right:50%}
-.sum{padding-top:14px;font-weight:bold}
-summary{cursor:pointer;font-weight:bold;color:#075d62}
-details p{margin-top:12px}
-select,input{font:inherit;padding:9px;border-radius:7px;border:1px solid #789194;color:inherit;background:white;max-width:100%}
-input{width:100%}label{display:grid;gap:4px}label:last-child{flex:1}
-:focus-visible{outline:3px solid #915511;outline-offset:3px}
-@media(max-width:850px){
- main{padding:10px}section,.summary,details{padding:14px}
- header,.pair{display:grid;grid-template-columns:1fr}
- .summary{flex-wrap:wrap;justify-content:start}.summary b{font-size:26px}
- .row{grid-template-columns:1fr auto;gap:6px}.row.hint{display:none}
- .track{grid-column:1}.row span:nth-child(2){text-align:right}
+.track{position:relative;height:100%;background:linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat}
+.bar{position:absolute;top:calc(50% - 11px);height:22px;border-radius:3px;background:currentColor}
+.bar:after{content:"";position:absolute;top:100%;height:calc(var(--row,49px) - 22px);border-left:1px dashed #6d8584}
+.up:after{right:0}.down:after{left:0}
+.bookend{font-weight:600;min-height:45px}
+.bookend .track{background:none}
+.dot{position:absolute;top:50%;width:11px;height:11px;border-radius:50%;background:currentColor;transform:translate(-50%,-50%)}
+.start .dot:after{content:"";position:absolute;top:100%;left:5px;height:32px;border-left:1px dashed #6d8584}
+.start{margin:16px 0 0;color:var(--muted)}
+.finish{color:var(--teal);background:#edf7f4;padding:0 12px;margin:0 -12px;border-radius:8px}
+.caption{margin-top:14px;color:var(--muted);font-size:15px}
+details{border-top:1px solid var(--line);padding:0 36px}
+summary{cursor:pointer;display:flex;justify-content:space-between;padding:18px 0;color:#00665f;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";font-size:24px;line-height:1}
+details[open] summary:after{content:"−"}
+#definitions{display:grid;grid-template-columns:1fr 1fr;gap:18px 36px;padding:4px 0 25px}
+#definitions span{display:block;color:var(--muted);font-size:15px;margin-top:3px}
+.rounding{font-size:15px;color:var(--muted);margin-bottom:20px}
+.controls{padding:0 0 24px}
+label{display:grid;gap:6px}label:last-child{flex:1}
+:focus-visible{outline:3px solid #bd6b14;outline-offset:3px}
+@media(max-width:1050px){
+ section,header,details{padding-left:22px;padding-right:22px}
+ .panels{grid-template-columns:40% 60%}.score b{font-size:44px}
+ .heading{flex-wrap:wrap;gap:6px}
 }
-@media print{*{print-color-adjust:exact}main{padding:18px}}
+@media(max-width:900px){
+ main{margin:12px auto}.panels{display:block;padding:24px 0}
+ section+section{border:0;border-top:1px solid var(--line);padding-top:22px;margin-top:22px}
+ header,.pair{flex-wrap:wrap}.scores{margin-top:18px}.scale{margin-top:46px}
+ #definitions{grid-template-columns:1fr}
+}
+@media(max-width:540px){
+ body{font-size:15px}header,section,details{padding-left:16px;padding-right:16px}
+ h1,h2{font-size:19px}.score b{font-size:37px}.row{grid-template-columns:39% 1fr 53px;gap:7px;line-height:1.25}
+ .controls{display:grid;grid-template-columns:1fr}
+ header select{width:100%}.caption,.key,.endpoints{font-size:14px}
+ .finish{padding:0 6px;margin:0 -6px}.score span:before{width:8px;height:8px;margin-right:5px}
+}
+@media print{*{print-color-adjust:exact}body{background:white}main{margin:0 auto;box-shadow:none}}
 </style>
 <main>
-<header><div><h1>Auditory shopping session</h1><p>Assigned levels range from 0 (lowest) to 3 (highest).</p></div>
-<label>Example session<select id="session"></select></label></header>
-<div class="summary" aria-live="polite">
-<div>Assigned level<b id="assigned"></b></div>
-<div>Model estimate<b id="estimate"></b></div>
-<div>Reference estimate<b id="reference"></b><small id="population"></small></div>
+<header>
+<div class="pair">
+<svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 14v4m6-10v16M16 3v26m7-19v12m6-8v4"/></svg>
+<h1>Auditory shopping session</h1>
 </div>
+<select id="session" aria-label="Shopping session"></select>
+</header>
+<div class="panels" aria-live="polite">
 <section>
-<h2>How did each predictor contribute?</h2>
-<p>Bars to the left lower the estimate relative to the reference. Bars to the right raise it.</p>
-<div class="row hint"><span>Predictor</span><span>Recorded value</span><span style="text-align:center">Lower ← 0 → Higher</span><strong>Levels</strong></div>
+<h2>Difficulty level</h2>
+<div class="scores">
+<div class="score assigned"><span>Assigned</span><b id="assigned"></b></div>
+<div class="score predicted"><span>Estimated</span><b id="estimate"></b></div>
+</div>
+<div class="scale" aria-hidden="true">
+<span class="tick" style="left:0">0</span><span class="tick" style="left:33.333%">1</span>
+<span class="tick" style="left:66.667%">2</span><span class="tick" style="left:100%">3</span>
+<span class="marker" id="ring"></span><span class="marker" id="pin"></span>
+</div>
+<div class="endpoints"><span>Lowest</span><span>Highest</span></div>
+</section>
+<section>
+<div class="heading"><h2>What shaped the estimate?</h2>
+<div class="key"><span class="down">Lower</span><span class="up">Higher</span></div></div>
+<div class="row bookend start"><span id="average"></span><div class="track"><span class="dot" id="origin"></span></div><strong id="reference"></strong></div>
 <div id="rows"></div>
-<div class="pair sum"><span id="net"></span><span id="calculation"></span></div>
+<div class="row bookend finish"><span>This session</span><div class="track"><span class="dot" id="end"></span></div><strong id="final"></strong></div>
+<p class="caption" id="caption"></p>
 </section>
-<details><summary>Compare measurements and see how the estimate was calculated</summary>
-<div id="definitions"></div>
-<p>For each predictor, the model multiplies the difference from the training mean by its coefficient. The contributions explain the estimate. They do not measure how difficult shopping felt. Values are rounded for display.</p>
+</div>
+<details id="measurements"><summary>View measurements</summary><div id="definitions"></div><p class="rounding">Values are rounded, so the numbers may not add up exactly.</p></details>
+<details id="next"><summary>Plan the next session</summary>
+<div class="pair controls"><label>Next difficulty level<select id="decision"><option value="">Choose a level</option><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+<label>Notes (optional)<input id="notes" autocomplete="off"></label></div>
 </details>
-<section><h2>Next shopping session</h2>
-<div class="pair"><label>Therapist’s choice<select id="decision"><option value="">Select a level</option><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
-<label>Reason for the decision (optional)<input id="notes" autocomplete="off"></label></div>
-</section>
 </main>
 <script>
 const records=/*DATA*/[];
 const el=id=>document.getElementById(id);
-const labels=['Mental demand rating','Age group','Time to locate a product','Head rotation per search'];
-const definitions=['Rating after shopping','Group recorded for this participant','Median time from the start of a search to the first qualifying recorded focus on the product','Median total head rotation during a search'];
-const fmt=(v,i,average=false)=>[v.toFixed(average?2:0)+' / 10',average?(v*100).toFixed(0)+'% in the older group':v?'Older group':'Younger group',v.toFixed(3)+' s',v.toFixed(3)+'°'][i];
-const sign=v=>v<0?'−':'+';
-const max=Math.max(...records.flatMap(r=>r.effects.map(Math.abs)),0.001);
+const names=['Mental demand','Age group','Time to find a product','Head rotation'];
+const help=['How mentally demanding the participant found the session.','The age group recorded for the participant.','Typical time from the start of a search to first recorded focus on the product.','Typical amount of head turning during a search.'];
+const fmt=(v,i,average=false)=>[v.toFixed(average?1:0)+' out of 10',average?(v*100).toFixed(0)+'% in the older group':v?'Older group':'Younger group',v.toFixed(2)+' s',v.toFixed(1)+'°'][i];
+const order=[0,2,3,1];
 const choices=new Map();
+const paths=records.map(r=>{
+ const path=[r.base];
+ for(const i of order) path.push(path.at(-1)+r.effects[i]);
+ return path;
+});
+const span=Math.max(...paths.map(p=>Math.max(...p)-Math.min(...p))) || 1;
 records.forEach((r,i)=>el('session').add(new Option('Case '+r.case+' · Level '+r.level,i)));
 function show(){
  const index=el('session').value;
- const r=records[index], change=r.estimate-r.base;
+ const r=records[index];
  el('assigned').textContent=r.level;
- el('estimate').textContent=r.estimate.toFixed(3);
+ el('estimate').textContent=el('final').textContent=r.estimate.toFixed(3);
+ el('ring').style.left=r.level/3*100+'%';
+ el('pin').style.left=r.estimate/3*100+'%';
+ el('average').textContent='Level '+r.level+' average';
  el('reference').textContent=r.base.toFixed(3);
- el('population').textContent='Mean of 26 training estimates at level '+r.level;
+ el('caption').textContent='The average is based on estimates for 26 shopping sessions at level '+r.level+'.';
+ const steps=paths[index];
+ const lo=(Math.min(...steps)+Math.max(...steps)-span)/2;
+ const position=v=>5+90*(v-lo)/span;
+ el('origin').style.left=position(r.base)+'%';
+ el('end').style.left=position(r.estimate)+'%';
  el('rows').replaceChildren();el('definitions').replaceChildren();
- for(const i of [0,2,3,1]){
+ order.forEach((i,j)=>{
   const v=r.effects[i], row=document.createElement('div');
+  const direction=v<0?'down':'up';
+  const left=position(Math.min(steps[j],steps[j+1]));
   row.className='row';
-  row.innerHTML='<b>'+labels[i]+'</b><span>'+fmt(r.values[i],i)+'</span><div class="track" aria-hidden="true"><div class="bar '+(v<0?'neg':'pos')+'" style="width:'+50*Math.abs(v)/max+'%"></div></div><strong>'+sign(v)+Math.abs(v).toFixed(4)+'</strong>';
+  row.innerHTML='<span>'+names[i]+'</span><div class="track" aria-hidden="true"><div class="bar '+direction+'" style="left:'+left+'%;width:'+90*Math.abs(v)/span+'%"></div></div><strong class="'+direction+'">'+(v<0?'−':'+')+Math.abs(v).toFixed(3)+'</strong>';
   el('rows').append(row);
   const p=document.createElement('p');
-  p.textContent=labels[i]+' — '+definitions[i]+'. Training comparison at level '+r.level+': '+fmt(r.means[i],i,true)+'.';
+  p.innerHTML='<b>'+names[i]+'</b> · '+fmt(r.values[i],i)+'<span>'+help[i]+'</span><span>Level '+r.level+' average: '+fmt(r.means[i],i,true)+'</span>';
   el('definitions').append(p);
- }
- el('net').textContent='Change from the reference: '+sign(change)+Math.abs(change).toFixed(3)+' levels';
- el('calculation').textContent=r.base.toFixed(3)+' '+sign(change)+' '+Math.abs(change).toFixed(3)+' ≈ '+r.estimate.toFixed(3);
+ });
  for(const id of ['decision','notes']) el(id).value=choices.get(index)?.[id]??'';
 }
 function remember(){choices.set(el('session').value,{decision:el('decision').value,notes:el('notes').value})}

@@ -75,9 +75,10 @@ def export(source=SOURCE):
                         and page.evaluate("document.documentElement.scrollWidth <= innerWidth"),
                         "Review layout or estimate")
         page.select_option("#session", "1")
+        page.locator("#next summary").click()
         page.fill("#notes", "check")
         page.select_option("#decision", "2")
-        page.locator("summary").click()
+        page.locator("#measurements summary").click()
         require("older group" in page.locator("#definitions").inner_text(), "Missing comparison")
         page.select_option("#session", "0")
         require(not page.input_value("#notes") and not page.input_value("#decision"), "Notes crossed sessions")
