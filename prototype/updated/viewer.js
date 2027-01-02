@@ -574,7 +574,6 @@ function installApp() {
     const chosen=records.find(r=>r.ParticipantId===participant.value &&
       stageCode(r.DifficultyStage)===stage.value);
     if(!chosen)throw new Error("Selected participant-stage record missing");
-    document.getElementById("session-estimate").textContent = format(chosen.Regression.Prediction);
     if(isCD()){
       if(!cd)throw new Error("Unified P06/P07 file required for C/D");
       CD.show(cd,participant.value,stage.value,activeTab);

@@ -8,7 +8,6 @@
   align-items: center;
   gap: 12px;
 }
-#session-estimate { margin-left: .5em; font-variant-numeric: tabular-nums }
 #workspace :is(td, strong) { font-variant-numeric: tabular-nums }
 #workspace td:not(:first-child) { text-align: right }
 #workspace :focus-visible { outline: 3px solid #185e83; outline-offset: 2px }

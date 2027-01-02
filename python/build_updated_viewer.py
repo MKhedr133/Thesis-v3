@@ -235,8 +235,6 @@ def insert_once(anchor, replacement):
 
 
 insert_once("</head>", "<style>" + (folder / "review.css").read_text(encoding="utf-8") + "</style></head>")
-anchor = html.index("</label>", html.index('id="stage"')) + len("</label>")
-html = html[:anchor] + '<span>Regression estimate<strong id="session-estimate" aria-live="polite"></strong></span>' + html[anchor:]
 for target, button, label in [
     ('<button id="cd-tree-expand"', "fit-path", "Fit original path"),
     ('<div id="shap-beeswarm"', "reset-comparison", "Reset comparison"),
@@ -245,8 +243,8 @@ for target, button, label in [
 insert_once(
     '<div id="cd-scatter"',
     '<p>Shopping sessions are grouped according to similarities in mental demand, '
-    'head rotation during search, time to locate a product and age group. '
-    'The clusters do not represent difficulty levels.</p><div id="cd-scatter"',
+    'head rotation during search, time to locate a product and age group.'
+    '</p><div id="cd-scatter"',
 )
 for original, revised in [
     ("Comparison with other observations", "Comparison with other shopping sessions"),
@@ -254,7 +252,6 @@ for original, revised in [
     ("Reasoning / additional observations", "Reasoning and observations"),
     ("Optional clinical rationale", "Reason for your decision (optional)"),
     ("Next-session difficulty level", "Difficulty level for the next session"),
-    ("</textarea>", "</textarea><small>Decisions and notes are kept separately for each session and method until you close or reload this page.</small>"),
 ]:
     insert_once(original, revised)
 for f in ["viewer.js", "viewer-cd.js"]:
