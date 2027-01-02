@@ -66,8 +66,10 @@ class QuestionnaireTests(unittest.TestCase):
             fixture(path)
             out = Path(temp)/'outputs'
             run(path, METHODS, out)
-            self.assertEqual(len(list(out.glob('*.png'))), 5)
-            self.assertEqual(len(list(out.glob('*.svg'))), 5)
+            for ext in ('pdf', 'svg', 'png'):
+                self.assertGreater((out / f'Questionnaire_boxplots.{ext}').stat().st_size, 0)
+            self.assertEqual(len(list(out.glob('*.png'))), 6)
+            self.assertEqual(len(list(out.glob('*.svg'))), 6)
             with (out/'rating_summary.csv').open(encoding='utf-8') as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual(len(rows), 10)
