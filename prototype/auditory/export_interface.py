@@ -1,5 +1,6 @@
 """Export the actual local Auditory viewer at 3x resolution for questionnaire review."""
 import argparse
+import os
 from datetime import datetime
 from pathlib import Path
 import re
@@ -207,6 +208,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", type=Path,
                         default=ROOT / "outputs/auditory_abcd_p06_p07_shap_comparison.json")
+    parser.add_argument("--updated", action="store_true", help="Use the local updated standalone viewer")
     parser.add_argument("--participant", required=True, choices=("P06", "P07"))
     parser.add_argument("--level", required=True, type=int, choices=range(4))
     parser.add_argument("--method", choices=("all", *METHODS), default="all")
@@ -214,7 +216,7 @@ def main():
                         default="msedge")
     args = parser.parse_args()
 
-    source = args.json.resolve(strict=True)
+    source = args.json.resolve(strict=True) if not args.updated else None
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -226,12 +228,18 @@ def main():
         parser.exit(1, "PDF generation requires ReportLab. Run python -m pip install reportlab.\n")
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    output = ROOT / "outputs" / "interface_exports" / stamp
+    root = ROOT / "outputs"
+    if args.updated:
+        root = root / "explainability"
+    output = root / "interface_exports" / stamp
     output.mkdir(parents=True, exist_ok=False)
     methods = METHODS if args.method == "all" else (args.method,)
 
     with sync_playwright() as p:
         launch = {} if args.browser == "chromium" else {"channel": args.browser}
+        if not launch and os.getenv("CHROME"):
+            launch["executable_path"] = os.environ["CHROME"]
+            launch["args"] = ["--disable-gpu"]
         browser = p.chromium.launch(headless=True, **launch)
         try:
             context = browser.new_context(
@@ -239,8 +247,10 @@ def main():
             )
             context.route(re.compile(r"^https?://"), lambda route: route.abort())
             page = context.new_page()
-            page.goto(VIEWER.as_uri(), wait_until="load")
-            page.locator("#data-file").set_input_files(source)
+            viewer = root / "Auditory_interface.html" if args.updated else VIEWER
+            page.goto(viewer.as_uri(), wait_until="load")
+            if source is not None:
+                page.locator("#data-file").set_input_files(source)
             page.locator("#workspace").wait_for(state="visible")
             page.locator("#participant").select_option(args.participant)
             page.locator("#stage").select_option(LEVEL_CODES[args.level])
