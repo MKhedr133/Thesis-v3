@@ -30,7 +30,7 @@ section+section{border-left:1px solid var(--line)}
 .tick:before{content:"";display:block;width:2px;height:11px;background:var(--ink);margin:auto auto 9px}
 .marker{position:absolute;width:18px;height:18px;top:-10.5px;transform:translateX(-50%);border-radius:50%;border:3px solid var(--ink);background:white}
 #pin{background:var(--teal);border:2px solid white;box-shadow:0 0 0 1px var(--teal)}
-#pin:before{content:"";position:absolute;left:6px;bottom:15px;height:26px;border-left:2px solid var(--teal)}
+#pin:before{display:none;content:"";position:absolute;left:6px;bottom:15px;height:26px;border-left:2px solid var(--teal)}
 .endpoints{font-size:15px;color:var(--muted);margin-top:5px}
 .score span:before,.key span:before{content:"";display:inline-block;width:11px;height:11px;border:2px solid currentColor;border-radius:50%;vertical-align:0;margin-right:8px}
 .predicted span:before,.key span:before{background:currentColor}
@@ -80,6 +80,16 @@ label{display:grid;gap:6px}label:last-child{flex:1}
  .finish{padding:0 6px;margin:0 -6px}.score span:before{width:8px;height:8px;margin-right:5px}
 }
 @media print{*{print-color-adjust:exact}body{background:white}main{margin:0 auto;box-shadow:none}}
+
+#meanPin,.population:before{width:13px;height:13px;background:#785498;transform:rotate(45deg)}
+#meanPin{position:absolute;top:-36px;margin-left:-6.5px}
+#meanPin:after{content:"";position:absolute;top:50%;left:50%;height:21px;border-left:2px solid #785498;transform-origin:top left;transform:rotate(-45deg)}
+.population{display:flex;align-items:center;gap:10px;color:#684487;margin:20px 4px 0;font-weight:600}
+.population:before{content:"";margin:0 2px}
+.population b{margin-left:auto;font-size:21px}
+.scores{margin-top:24px;align-items:end}
+.scale{margin-top:54px}
+.assigned{flex:.65}
 </style>
 <main>
 <header>
@@ -93,15 +103,16 @@ label{display:grid;gap:6px}label:last-child{flex:1}
 <section>
 <h2>Difficulty level</h2>
 <div class="scores">
-<div class="score assigned"><span>Assigned</span><b id="assigned"></b></div>
-<div class="score predicted"><span>Estimated</span><b id="estimate"></b></div>
+<div class="score assigned"><span>Current</span><b id="assigned"></b></div>
+<div class="score predicted"><span>Model estimation</span><b id="estimate"></b></div>
 </div>
 <div class="scale" aria-hidden="true">
 <span class="tick" style="left:0">0</span><span class="tick" style="left:33.333%">1</span>
 <span class="tick" style="left:66.667%">2</span><span class="tick" style="left:100%">3</span>
-<span class="marker" id="ring"></span><span class="marker" id="pin"></span>
+<span class="marker" id="ring"></span><span class="marker" id="pin"></span><span id="meanPin"></span>
 </div>
 <div class="endpoints"><span>Lowest</span><span>Highest</span></div>
+<div class="population">Population average <b id="meanValue"></b></div>
 </section>
 <section>
 <div class="heading"><h2>What shaped the estimate?</h2>
@@ -109,7 +120,7 @@ label{display:grid;gap:6px}label:last-child{flex:1}
 <div class="row bookend start"><span id="average"></span><div class="track"><span class="dot" id="origin"></span></div><strong id="reference"></strong></div>
 <div id="rows"></div>
 <div class="row bookend finish"><span>This session</span><div class="track"><span class="dot" id="end"></span></div><strong id="final"></strong></div>
-<p class="caption" id="caption"></p>
+
 </section>
 </div>
 <details id="measurements"><summary>View measurements</summary><div id="definitions"></div><p class="rounding">Values are rounded, so the numbers may not add up exactly.</p></details>
@@ -140,9 +151,10 @@ function show(){
  el('estimate').textContent=el('final').textContent=r.estimate.toFixed(3);
  el('ring').style.left=r.level/3*100+'%';
  el('pin').style.left=r.estimate/3*100+'%';
- el('average').textContent='Level '+r.level+' average';
+ el('average').textContent='Population average';
+ el('meanPin').style.left=r.base/3*100+'%';
+ el('meanValue').textContent=r.base.toFixed(3);
  el('reference').textContent=r.base.toFixed(3);
- el('caption').textContent='The average is based on estimates for 26 shopping sessions at level '+r.level+'.';
  const steps=paths[index];
  const lo=(Math.min(...steps)+Math.max(...steps)-span)/2;
  const position=v=>5+90*(v-lo)/span;
@@ -157,7 +169,7 @@ function show(){
   row.innerHTML='<span>'+names[i]+'</span><div class="track" aria-hidden="true"><div class="bar '+direction+'" style="left:'+left+'%;width:'+90*Math.abs(v)/span+'%"></div></div><strong class="'+direction+'">'+(v<0?'−':'+')+Math.abs(v).toFixed(3)+'</strong>';
   el('rows').append(row);
   const p=document.createElement('p');
-  p.innerHTML='<b>'+names[i]+'</b> · '+fmt(r.values[i],i)+'<span>'+help[i]+'</span><span>Level '+r.level+' average: '+fmt(r.means[i],i,true)+'</span>';
+  p.innerHTML='<b>'+names[i]+'</b> · '+fmt(r.values[i],i)+'<span>'+help[i]+'</span><span>Population average: '+fmt(r.means[i],i,true)+'</span>';
   el('definitions').append(p);
  });
  for(const id of ['decision','notes']) el(id).value=choices.get(index)?.[id]??'';
