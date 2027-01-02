@@ -226,6 +226,37 @@ html = html.replace(
     + (folder.parent / "auditory/viewer.css").read_text(encoding="utf-8")
     + "</style>",
 )
+# Apply review controls to the updated export only.
+def insert_once(anchor, replacement):
+    global html
+    if html.count(anchor) != 1:
+        raise ValueError(f"Unexpected viewer template at {anchor}")
+    html = html.replace(anchor, replacement)
+
+
+insert_once("</head>", "<style>" + (folder / "review.css").read_text(encoding="utf-8") + "</style></head>")
+anchor = html.index("</label>", html.index('id="stage"')) + len("</label>")
+html = html[:anchor] + '<span>Regression estimate<strong id="session-estimate" aria-live="polite"></strong></span>' + html[anchor:]
+for target, button, label in [
+    ('<button id="cd-tree-expand"', "fit-path", "Fit original path"),
+    ('<div id="shap-beeswarm"', "reset-comparison", "Reset comparison"),
+]:
+    insert_once(target, f'<button type="button" id="{button}">{label}</button>' + target)
+insert_once(
+    '<div id="cd-scatter"',
+    '<p>Shopping sessions are grouped according to similarities in mental demand, '
+    'head rotation during search, time to locate a product and age group. '
+    'The clusters do not represent difficulty levels.</p><div id="cd-scatter"',
+)
+for original, revised in [
+    ("Comparison with other observations", "Comparison with other shopping sessions"),
+    ("Prediction difficulty level categories", "Predicted difficulty categories"),
+    ("Reasoning / additional observations", "Reasoning and observations"),
+    ("Optional clinical rationale", "Reason for your decision (optional)"),
+    ("Next-session difficulty level", "Difficulty level for the next session"),
+    ("</textarea>", "</textarea><small>Decisions and notes are kept separately for each session and method until you close or reload this page.</small>"),
+]:
+    insert_once(original, revised)
 for f in ["viewer.js", "viewer-cd.js"]:
     html = html.replace(
         f'<script defer src="./{f}"></script>',

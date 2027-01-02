@@ -158,12 +158,12 @@ function shapUnit(name) {
 function shapMeasuredValue(feature) {
   return format(finite(feature.Observed,true)) + " " + shapUnit(feature.Name);
 }
-function makeWaterfall(regression, onFeatureFocus) {
+function makeWaterfall(regression, onFeatureFocus, bounds = [0, 3]) {
   const baseline = finite(regression.ReferencePrediction);
   const prediction = finite(regression.Prediction);
   const values = [baseline], features = regression.Measurements;
   features.forEach(f => values.push(values[values.length - 1] + finite(f.ShapContribution)));
-  const min = Math.min(...values), max = Math.max(...values);
+  const min = Math.min(...bounds,...values), max = Math.max(...bounds,...values);
   const pad = Math.max((max - min) * .16, .15);
   const lo = min - pad, hi = max + pad;
   const x = v => 370 + (v - lo) / (hi - lo) * 490;
@@ -203,7 +203,7 @@ function makeWaterfall(regression, onFeatureFocus) {
     if (typeof onFeatureFocus === "function") {
       bar.setAttribute("tabindex", "0");
       bar.setAttribute("role", "button");
-      bar.setAttribute("aria-label", "Compare " + shapFeatureLabel(f.Name) + " with other observations");
+      bar.setAttribute("aria-label", "Compare " + shapFeatureLabel(f.Name) + " with other shopping sessions");
       bar.addEventListener("click", () => onFeatureFocus(f.Name));
       bar.addEventListener("keydown", event => {
         if (event.key === "Enter" || event.key === " ") {
@@ -212,6 +212,7 @@ function makeWaterfall(regression, onFeatureFocus) {
         }
       });
     }
+    bar.dataset.feature = i;
     svg.append(bar);
     svg.append(svgNode("text",{x:1030,y:y+5,"text-anchor":"end",class:"row-value"},sign(contribution)));
   });
@@ -368,7 +369,7 @@ function makeShapBeeswarm(regression, data, referenceStage, filter, focused) {
   const left = 370, right = 1030, top = 55, spacing = 55, axisY = 273;
   const extent = [
     0,
-    ...all.flatMap(p => p.contributions),
+    ...Object.values(data.byReferenceStage).flatMap(g => g.observations.flatMap(p => p.contributions)),
     ...features.map(m => finite(m.ShapContribution))
   ];
   const min = Math.min(...extent), max = Math.max(...extent);
@@ -385,7 +386,7 @@ function makeShapBeeswarm(regression, data, referenceStage, filter, focused) {
       " other development observations using the " + displayStage(referenceStage) +
       " reference. The current observation is outlined."
   });
-  plot.append(svgNode("title", {}, "Compare feature contributions with other observations"));
+  plot.append(svgNode("title", {}, "Compare feature contributions with other shopping sessions"));
   // Quarter-point ticks with one zero and explicit direction either side.
   const firstTick = Math.round(lo/step);
   const lastTick = Math.round(hi/step);
@@ -408,7 +409,7 @@ function makeShapBeeswarm(regression, data, referenceStage, filter, focused) {
       plot.append(svgNode("rect",{x:2,y:y-23,width:1074,height:47,rx:7,
         class:"shap-row-selected"}));
     }
-    plot.append(svgNode("text",{x:14,y:y+4,class:"row-name"},shapFeatureLabel(feature.Name)));
+    plot.append(svgNode("text",{x:14,y:y+4,class:"row-name","data-feature":j},shapFeatureLabel(feature.Name)));
     const offsets = swarmOffsets(points.map(p => x(finite(p.contributions[featureIndex]))));
     points.forEach((point,i) => {
       const value = finite(point.values[featureIndex]);
@@ -441,11 +442,11 @@ function makeShapBeeswarm(regression, data, referenceStage, filter, focused) {
     class:"axis-label"},"Feature contribution"));
   return plot;
 }
-function renderRegression(record, comparison, selectedStage, focused, onFeatureFocus) {
+function renderRegression(record, comparison, selectedStage, focused, onFeatureFocus, bounds) {
   const reg = record.Regression;
   document.getElementById("prediction").textContent = format(reg.Prediction);
   document.getElementById("waterfall")
-    .replaceChildren(makeWaterfall(reg, onFeatureFocus));
+    .replaceChildren(makeWaterfall(reg, onFeatureFocus, bounds));
   const tbody = document.getElementById("measurement-rows");
   tbody.replaceChildren(...reg.Measurements.map(m => row([
     shapFeatureLabel(m.Name),shapMeasuredValue(m)
@@ -456,7 +457,7 @@ function renderRegression(record, comparison, selectedStage, focused, onFeatureF
   if (!comparison) {
     svgTarget.replaceChildren();
     warning.hidden = false;
-    warning.textContent = "Development comparison is unavailable in this file. Regenerate the local unified A–D JSON with the updated exporter.";
+    warning.textContent = "No comparison data are available. Rebuild the interface with the updated exporter.";
     return;
   }
   const points = shapComparisonPoints(comparison, selectedStage, filter);
@@ -517,15 +518,63 @@ function installApp() {
   const CD=window.AuditoryCD;
   if(!CD)throw new Error("C/D numerical explanation module missing");
   const isCD=()=>activeTab==="mamdani"||activeTab==="sugeno";
-  const clearDecision=()=>{
-    document.getElementById("next-stage").value="";
-    document.getElementById("rationale").value="";
+  const regression = document.getElementById("regression-view");
+  function markFeature(index) {
+    regression.querySelectorAll("[data-feature]").forEach(el =>
+      el.classList.toggle("linked", el.dataset.feature === index));
+  }
+  for (const event of ["pointerover","focusin"]) {
+    regression.addEventListener(event, e => markFeature(e.target.dataset.feature ?? e.target.closest("tr")?.dataset.feature));
+  }
+  regression.addEventListener("pointerleave", () => markFeature(undefined));
+  let waterfallBounds = [0, 3];
+  const drafts = new Map(), positions = new Map();
+  const next = document.getElementById("next-stage");
+  const notes = document.getElementById("rationale");
+  const filter = document.getElementById("shap-stage-filter");
+  const tabs = methods.map(name => document.getElementById("tab-"+name));
+  const key = () => [participant.value, stage.value, activeTab].join("/");
+  let previous;
+  function remember() {
+    if (next.value || notes.value) drafts.set(key(), [next.value, notes.value]);
+    else drafts.delete(key());
+  }
+  next.addEventListener("change", remember);
+  notes.addEventListener("input", remember);
+  window.addEventListener("beforeunload", event => {
+    if (drafts.size) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+  function switchView() {
+    if (previous === key()) return;
+    if (previous) positions.set(previous, window.scrollY);
+    previous = key();
+    [next.value, notes.value] = drafts.get(previous) || ["", ""];
+    tabs.forEach((tab,i) => tab.tabIndex = methods[i] === activeTab ? 0 : -1);
+    render();
+    window.scrollTo(0, positions.get(previous) || 0);
+  }
+  tabs.forEach((tab,i) => tab.addEventListener("keydown", event => {
+    const n = tabs.length;
+    const target = {ArrowLeft:(i+n-1)%n, ArrowRight:(i+1)%n, Home:0, End:n-1}[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    tabs[target].focus();
+    setTab(methods[target]);
+  }));
+  document.getElementById("reset-comparison").onclick = () => {
+    filter.value = stage.value;
+    focused = null;
+    render();
   };
   function render(){
     if(!records.length)return;
     const chosen=records.find(r=>r.ParticipantId===participant.value &&
       stageCode(r.DifficultyStage)===stage.value);
     if(!chosen)throw new Error("Selected participant-stage record missing");
+    document.getElementById("session-estimate").textContent = format(chosen.Regression.Prediction);
     if(isCD()){
       if(!cd)throw new Error("Unified P06/P07 file required for C/D");
       CD.show(cd,participant.value,stage.value,activeTab);
@@ -534,7 +583,12 @@ function installApp() {
         focused=name;
         document.getElementById("shap-compare-details").open=true;
         render();
+      }, waterfallBounds);
+      document.querySelectorAll("#measurement-rows tr").forEach((row,i) => {
+        row.dataset.feature = i;
+        row.tabIndex = 0;
       });
+      if (focused) markFeature(String(chosen.Regression.Measurements.findIndex(m => m.Name === focused)));
     }
   }
   function setTab(name){
@@ -547,7 +601,7 @@ function installApp() {
     }
     if(!records.length){
       status.hidden=false;
-      status.textContent="Load a local explanation file first.";
+      status.textContent="Open an explanation file first.";
       return;
     }
     activeTab=name;
@@ -557,9 +611,10 @@ function installApp() {
       document.getElementById(method+"-view").hidden=!selected;
       document.getElementById("tab-"+method).setAttribute("aria-selected",String(selected));
     }
-    clearDecision();render();
+    switchView();
   }
   file.addEventListener("change",async()=>{
+    previous = null; positions.clear(); drafts.clear();
     workspace.hidden=true;records=[];cd=null;comparison=null;focused=null;status.hidden=false;
     try{
       if(!file.files||file.files.length!==1)throw new Error("Select one local JSON file");
@@ -571,6 +626,16 @@ function installApp() {
         const unified=validateUnifiedDataset(parsed,CD.validate);
         records=unified.records;cd=unified.cd;
         comparison=validateShapComparison(parsed.shapComparison,records);
+      }
+      // Share a display scale across the loaded cases, including all intermediate bars.
+      waterfallBounds = [0, 3];
+      for (const {Regression: model} of records) {
+        let total = finite(model.ReferencePrediction);
+        waterfallBounds.push(total);
+        for (const measurement of model.Measurements) {
+          total += finite(measurement.ShapContribution);
+          waterfallBounds.push(total);
+        }
       }
       const labels=[...new Set(records.map(r=>r.ParticipantId))].sort();
       participant.replaceChildren(...labels.map(name=>{
@@ -592,12 +657,12 @@ function installApp() {
   participant.addEventListener("change",()=>{
     focused=null;
     document.getElementById("shap-stage-filter").value=stage.value;
-    clearDecision();render();
+    switchView();
   });
   stage.addEventListener("change",()=>{
     focused=null;
     document.getElementById("shap-stage-filter").value=stage.value;
-    clearDecision();render();
+    switchView();
   });
   document.getElementById("shap-stage-filter").addEventListener("change",()=>{
     if(activeTab==="regression")render();
