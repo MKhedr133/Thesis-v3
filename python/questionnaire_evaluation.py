@@ -27,7 +27,7 @@ SCALES = (
 )
 PREFIXES = ('Before today, how familiar', 'How easy was it', 'Did this interface provide', 'How helpful was the explanation')
 INK, TEAL, PAPER = '#153638', '#00796F', '#F5F3EE'
-RATING_COLOURS = ('#346A9C', '#A4C7E4', '#C9CECA', '#F0BD87', '#AE591D')
+
 
 
 def score(value, labels):
@@ -82,7 +82,7 @@ def summary(values):
 
 
 def save(fig, folder, name):
-    for ext in ('png', 'svg'):
+    for ext in ('png', 'svg', 'pdf'):
         fig.savefig(folder / f'{name}.{ext}', dpi=220, facecolor=fig.get_facecolor())
     plt.close(fig)
 
@@ -104,38 +104,48 @@ def count_plot(labels, counts, n, title, subtitle, folder, name):
     save(fig, folder, name)
 
 
-def rating_plot(ratings, k, n, folder):
-    labels = SCALES[k+1]
-    colours = RATING_COLOURS
-    fig, ax = plt.subplots(figsize=(12, 5.4), facecolor=PAPER)
-    fig.subplots_adjust(left=.29, right=.87, top=.72, bottom=.28)
-    ax.set_facecolor(PAPER)
+def rating_panel(ax, ratings, k):
+    """Show every rating at its recorded value, spreading ties horizontally."""
+    ax.set_axisbelow(True)
+    ax.grid(axis='y', color='#d8e1e4', linewidth=.6)
     for i, method in enumerate(METHODS):
         values = ratings[method][k]
-        counts = summary(values)[4:]
-        left = -sum(counts[:2]) - counts[2]/2
-        for j, count in enumerate(counts):
-            ax.barh(i, count, left=left, color=colours[j], height=.51, edgecolor=PAPER, linewidth=1)
-            if count:
-                ax.text(left+count/2, i, str(count), ha='center', va='center', fontsize=13,
-                        color='white' if j in (0, 4) else INK, weight='bold')
-            left += count
-        ax.text(1.04, i, f'{mean(values):.2f}', transform=ax.get_yaxis_transform(), va='center', fontsize=14, weight='bold', color=INK)
-    ax.set_yticks(range(3), METHODS)
-    ax.invert_yaxis()
-    ax.axvline(0, color=INK, linewidth=.9, zorder=0)
-    ax.set_xlim(-n, n)
-    ticks = sorted({-n, -(n//2), 0, n//2, n})
-    ax.set_xticks(ticks, [str(abs(t)) for t in ticks])
-    ax.set_xlabel('Respondents (count)')
-    ax.spines[['top', 'right', 'left']].set_visible(False)
-    ax.tick_params(axis='y', length=0)
-    ax.text(1.04, 1.06, 'Mean /5', transform=ax.transAxes, fontsize=12, color=INK)
-    fig.text(.05, .91, CRITERIA[k], fontsize=25, weight='bold', color=INK)
-    fig.text(.05, .83, f'n = {n} per interface', fontsize=13, color=INK)
-    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in colours]
-    fig.legend(handles, [f'{j+1}: {s}' for j, s in enumerate(labels)], loc='lower center', ncol=3, frameon=False, fontsize=11, bbox_to_anchor=(.5, .035))
-    save(fig, folder, f'0{k+2}_{("understanding", "information", "helpfulness")[k]}')
+        ax.boxplot(values, positions=[i-.19], widths=.32, patch_artist=True,
+                   showfliers=False, boxprops={'facecolor': '#acd8df', 'edgecolor': INK},
+                   medianprops={'color': '#ad410b', 'linewidth': 2})
+        for rating, count in Counter(values).items():
+            step = min(.105, .40 / max(1, count-1))
+            positions = [i+.23 + step*(j-(count-1)/2) for j in range(count)]
+            ax.scatter(positions, [rating]*count, color=INK, s=min(11, (step*45)**2),
+                       linewidths=0, zorder=4)
+    ax.set_xlim(-.48, 2.52)
+    ax.set_ylim(0, 5.32)
+    ax.set_yticks(range(6))
+    ax.set_xticks(range(3), ['SHAP', 'Tree–\nMamdani', 'FCM–\nSugeno'])
+    ax.spines[['top', 'right']].set_visible(False)
+    ax.tick_params(length=0, pad=4, labelsize=8)
+
+
+def rating_plots(ratings, n, folder):
+    names = ('02_understanding', '03_information', '04_helpfulness')
+    with plt.rc_context({'font.size': 9, 'pdf.fonttype': 42}):
+        for indices in ((0,), (1,), (2,), (0, 1, 2)):
+            combined = len(indices) == 3
+            fig, axes = plt.subplots(1, len(indices), sharey=True, squeeze=False,
+                                     figsize=(7.35 if combined else 4.1, 3.1))
+            fig.subplots_adjust(left=.08 if combined else .14, right=.985,
+                                top=.85, bottom=.32, wspace=.14)
+            for k, ax in zip(indices, axes[0]):
+                rating_panel(ax, ratings, k)
+                prefix = f'({chr(97+k)}) ' if combined else ''
+                ax.set_title(prefix + CRITERIA[k], fontsize=9, weight='bold', color=INK)
+            axes[0, 0].set_ylabel('Rating')
+            fig.text(.05, .09, f'n = {n} per interface. Orange lines mark medians.', fontsize=8)
+            note = 'Ratings range from 1 to 5.'
+            if 1 in indices:
+                note += ' 3 means “about right” for information.'
+            fig.text(.05, .036, note, fontsize=8)
+            save(fig, folder, 'Questionnaire_boxplots' if combined else names[indices[0]])
 
 
 def run(path, order, folder):
@@ -146,8 +156,7 @@ def run(path, order, folder):
                          'axes.labelcolor': INK, 'xtick.color': INK, 'ytick.color': INK, 'svg.fonttype': 'none'})
     count_plot(SCALES[0], summary(familiarity)[4:], n, 'Familiarity with explainable AI',
                f'n = {n} | Mean rating: {mean(familiarity):.2f}/5', folder, '01_familiarity')
-    for k in range(3):
-        rating_plot(ratings, k, n, folder)
+    rating_plots(ratings, n, folder)
     count_plot(PREFERENCES, [preference[p] for p in PREFERENCES], n, 'Most helpful interface',
                f'n = {n}', folder, '05_preference')
     with (folder/'rating_summary.csv').open('w', newline='', encoding='utf-8') as f:
