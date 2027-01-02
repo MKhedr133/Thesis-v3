@@ -58,11 +58,18 @@
     if(drawing){
       const {nativeWidth,fit}=treeDimensions(drawing,viewport);
       if(treeFit)currentTreeZoom=fit;
+      const path = [...drawing.querySelectorAll("[data-original]")].map(el => el.getBBox());
+      const left = Math.min(...path.map(r => r.x));
+      const right = Math.max(...path.map(r => r.x+r.width));
+      if (action === "path") {
+        currentTreeZoom = Math.min(1.25, (viewport.clientWidth-24)/((right-left)*1.25),
+          (viewport.clientHeight-24)/((Math.max(...path.map(r=>r.y+r.height))+12)*1.25));
+      }
       drawing.style.width=Math.round(nativeWidth*currentTreeZoom)+"px";
       drawing.style.minWidth="0";
       drawing.style.maxWidth="none";
-      if(action==="reset"||action==="fit"||(action==="resize"&&treeFit)){
-        viewport.scrollLeft=action==="reset"?Math.max(0,(nativeWidth-viewport.clientWidth+16)/2):0;
+      if(action==="path"||action==="reset"||action==="fit"||(action==="resize"&&treeFit)){
+        viewport.scrollLeft=action==="fit"||treeFit?0:Math.max(0,((left+right)*1.25*currentTreeZoom-viewport.clientWidth+16)/2);
         viewport.scrollTop=0;
       }
     }
@@ -71,6 +78,10 @@
     return currentTreeZoom;
   }
   function installTreeExplorer(){
+    document.getElementById("fit-path").onclick = () => {
+      document.querySelectorAll("#cd-rule-list details").forEach(el => el.open = false);
+      zoomTree("path");
+    };
     const panel=document.getElementById("cd-tree-panel");
     const dialog=document.getElementById("cd-tree-dialog");
     const toggle=document.getElementById("cd-tree-expand");
@@ -268,6 +279,9 @@
       role:"img",
       "aria-label":"Decision tree with the crisp route and every positively activated fuzzy rule route highlighted separately"
     });
+    function leavesBelow(p) {
+      return p.left ? [...leavesBelow(p.left), ...leavesBelow(p.right)] : [p.node.leaf];
+    }
     function links(p){
       for(const q of [p.left,p.right].filter(Boolean)){
         const crisp=crispPath.has(p.node)&&crispPath.has(q.node);
@@ -285,6 +299,7 @@
         line.append(svg("title",{},crisp?"Crisp decision-tree route":
           fuzzy?"Activated fuzzy-rule route; strongest descendant activation "+f(strength,2):
             "Inactive rule route"));
+        line.dataset.route = leavesBelow(q).join(" ");
         chart.append(line);
         links(q);
       }
@@ -315,6 +330,8 @@
       },leaf?label:undefined);
       if(!leaf)wrappedFeatureName(label).forEach((line,i)=>
         labelNode.append(svg("tspan",{x:p.x,dy:i===0?0:14},line)));
+      box.dataset.route = leavesBelow(p).join(" ");
+      if (crisp) box.dataset.original = "yes";
       chart.append(box,labelNode,
         svg("text",{x:p.x,y:p.y+31,"text-anchor":"middle",
           "font-size":12,fill:"#52677c"},value));
@@ -328,6 +345,13 @@
     if(!rules.length)return [html("p","hint","No activated rules. Mamdani result unavailable.")];
     return rules.map(rule=>{
       const item=html("details","cd-rule"),head=html("summary");
+      item.dataset.leaf = rule.leaf;
+      item.addEventListener("toggle", () => {
+        if (!item.isConnected) return;
+        const open = [...item.parentElement.querySelectorAll("details[open]")];
+        document.querySelectorAll("#cd-tree [data-route]").forEach(el =>
+          el.classList.toggle("route-match", open.some(r => el.dataset.route.split(" ").includes(r.dataset.leaf))));
+      });
       head.append(html("span",null,"Leaf "+rule.leaf+" → "+linguisticLabel(rule.consequent)),
         html("strong",null,f(rule.activation,2)));
       const track=html("div","cd-track"),fill=html("div","cd-fill");
@@ -470,7 +494,14 @@
       chart.append(marker);
     }
     map.centres.forEach((p,i)=>{
-      chart.append(svg("circle",{cx:X(p.x),cy:Y(p.y),r:14,fill:"#fff",stroke:COLORS[i],"stroke-width":3}),
+      const centre = svg("g",{"data-centre":i,role:"button",tabindex:0,"aria-label":"Inspect cluster "+(i+1)});
+      const select = () => document.getElementById("cd-memberships").children[i].click();
+      centre.addEventListener("click",select);
+      centre.addEventListener("keydown",e => {
+        if (e.key==="Enter" || e.key===" ") { e.preventDefault(); select(); }
+      });
+      chart.append(centre);
+      centre.append(svg("circle",{cx:X(p.x),cy:Y(p.y),r:14,fill:"#fff",stroke:COLORS[i],"stroke-width":3}),
         svg("text",{x:X(p.x),y:Y(p.y)+5,"text-anchor":"middle","font-weight":700,"font-size":15,fill:COLORS[i]},String(i+1)));
     });
     // PCA coordinates remain unchanged; axes are deliberately unlabelled for the viewer.
@@ -571,6 +602,26 @@
           html("strong",null,f(obs.sugeno.memberships[i])+" × "+f(profile.constant)+
           " = "+f(obs.sugeno.contributions[i])));return r;
       }),html("div","cd-total","Combined prediction = "+f(obs.sugeno.prediction)));
+      const centres = document.querySelectorAll("#cd-scatter [data-centre]");
+      const rows = document.querySelectorAll(".cd-cluster-recorded tr");
+      let selected = winner;
+      function highlight(index) {
+        buttons.forEach((button,i) => {
+          const match = i === index;
+          centres[i].classList.toggle("linked",match);
+          calcs.children[i].classList.toggle("linked",match);
+          button.classList.toggle("linked",match);
+          rows.forEach(row => row.children[i+2]?.classList.toggle("linked",match));
+        });
+      }
+      buttons.forEach((button,i) => {
+        button.addEventListener("click", () => { selected=i; highlight(i); });
+        for (const el of [button,centres[i],calcs.children[i]]) {
+          el.onpointerenter = () => highlight(i);
+          el.onpointerleave = () => highlight(selected);
+        }
+      });
+      highlight(selected);
     }
   }
   const API={validate,route,centroid,show,zoomTree,zoomStep,installTreeExplorer,plotBounds,

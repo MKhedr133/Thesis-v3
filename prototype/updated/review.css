@@ -1,0 +1,35 @@
+#legacy-selectors {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: white;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+#workspace :is(td, strong) { font-variant-numeric: tabular-nums }
+#workspace td:not(:first-child) { text-align: right }
+#workspace :focus-visible { outline: 3px solid #185e83; outline-offset: 2px }
+#workspace .linked { background-color: #e2f2f4 }
+#workspace text.linked { font-weight: bold; fill: #003e51 }
+#workspace rect.linked, #workspace .linked circle { stroke: #073348; stroke-width: 4 }
+#workspace .route-match { stroke: #123952; stroke-width: 5; opacity: 1 }
+[data-centre] { cursor: pointer }
+#fit-path, #reset-comparison {
+  background: white;
+  color: #163f52;
+  border: 1px solid #91abb6;
+  padding: .45em .7em;
+  border-radius: 6px;
+  cursor: pointer;
+}
+@media (max-width: 850px) {
+  #workspace .cd-grid, #workspace .decision-grid { display: grid; grid-template-columns: minmax(0,1fr) }
+  #workspace .tabs, #workspace .cd-tree-controls { flex-wrap: wrap }
+  #workspace .chart, #workspace .cd-graphic { overflow: auto }
+  #workspace .cd-hero, #workspace .cd-sidebar { min-width: 0 }
+}
+@media print, (max-height: 540px), (max-width: 600px) {
+  #legacy-selectors { position: static }
+}
