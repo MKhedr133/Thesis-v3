@@ -104,12 +104,11 @@ def count_plot(labels, counts, n, title, subtitle, folder, name):
     save(fig, folder, name)
 
 
-def rating_panel(ax, ratings, k):
+def rating_panel(ax, groups, labels):
     """Show every rating at its recorded value, spreading ties horizontally."""
     ax.set_axisbelow(True)
     ax.grid(axis='y', color='#d8e1e4', linewidth=.6)
-    for i, method in enumerate(METHODS):
-        values = ratings[method][k]
+    for i, values in enumerate(groups):
         ax.boxplot(values, positions=[i-.19], widths=.32, patch_artist=True,
                    showfliers=False, boxprops={'facecolor': '#acd8df', 'edgecolor': INK},
                    medianprops={'color': '#ad410b', 'linewidth': 2})
@@ -118,33 +117,36 @@ def rating_panel(ax, ratings, k):
             positions = [i+.23 + step*(j-(count-1)/2) for j in range(count)]
             ax.scatter(positions, [rating]*count, color=INK, s=min(11, (step*45)**2),
                        linewidths=0, zorder=4)
-    ax.set_xlim(-.48, 2.52)
+    ax.set_xlim(-.48, len(groups) - .48)
     ax.set_ylim(0, 5.32)
     ax.set_yticks(range(6))
-    ax.set_xticks(range(3), ['SHAP', 'Tree–\nMamdani', 'FCM–\nSugeno'])
+    ax.set_xticks(range(len(labels)), labels)
     ax.spines[['top', 'right']].set_visible(False)
     ax.tick_params(length=0, pad=4, labelsize=8)
 
 
-def rating_plots(ratings, n, folder):
+def rating_plots(familiarity, ratings, folder):
+    fig, ax = plt.subplots(figsize=(2.65, 2.65))
+    fig.subplots_adjust(left=.2, right=.95, top=.85, bottom=.08)
+    rating_panel(ax, [familiarity], [''])
+    ax.set_ylabel('Rating', fontsize=9)
+    ax.set_title('Familiarity with explainable AI', fontsize=9, weight='bold', color=INK)
+    save(fig, folder, '01_familiarity')
+
+    labels = ['SHAP', 'Tree–\nMamdani', 'FCM–\nSugeno']
     names = ('02_understanding', '03_information', '04_helpfulness')
     with plt.rc_context({'font.size': 9, 'pdf.fonttype': 42}):
         for indices in ((0,), (1,), (2,), (0, 1, 2)):
             combined = len(indices) == 3
             fig, axes = plt.subplots(1, len(indices), sharey=True, squeeze=False,
-                                     figsize=(7.35 if combined else 4.1, 3.1))
+                                     figsize=(7.35 if combined else 4.1, 2.65))
             fig.subplots_adjust(left=.08 if combined else .14, right=.985,
-                                top=.85, bottom=.32, wspace=.14)
+                                top=.85, bottom=.19, wspace=.14)
             for k, ax in zip(indices, axes[0]):
-                rating_panel(ax, ratings, k)
+                rating_panel(ax, [ratings[m][k] for m in METHODS], labels)
                 prefix = f'({chr(97+k)}) ' if combined else ''
                 ax.set_title(prefix + CRITERIA[k], fontsize=9, weight='bold', color=INK)
             axes[0, 0].set_ylabel('Rating')
-            fig.text(.05, .09, f'n = {n} per interface. Orange lines mark medians.', fontsize=8)
-            note = 'Ratings range from 1 to 5.'
-            if 1 in indices:
-                note += ' 3 means “about right” for information.'
-            fig.text(.05, .036, note, fontsize=8)
             save(fig, folder, 'Questionnaire_boxplots' if combined else names[indices[0]])
 
 
@@ -153,10 +155,8 @@ def run(path, order, folder):
     n = len(familiarity)
     folder.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update({'font.family': 'DejaVu Sans', 'font.size': 13, 'text.color': INK,
-                         'axes.labelcolor': INK, 'xtick.color': INK, 'ytick.color': INK, 'svg.fonttype': 'none'})
-    count_plot(SCALES[0], summary(familiarity)[4:], n, 'Familiarity with explainable AI',
-               f'n = {n} | Mean rating: {mean(familiarity):.2f}/5', folder, '01_familiarity')
-    rating_plots(ratings, n, folder)
+                         'axes.labelcolor': INK, 'xtick.color': INK, 'ytick.color': INK, 'svg.fonttype': 'none', 'pdf.fonttype': 42})
+    rating_plots(familiarity, ratings, folder)
     count_plot(PREFERENCES, [preference[p] for p in PREFERENCES], n, 'Most helpful interface',
                f'n = {n}', folder, '05_preference')
     with (folder/'rating_summary.csv').open('w', newline='', encoding='utf-8') as f:
